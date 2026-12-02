@@ -1,0 +1,116 @@
+import type { OAuthManager } from "./oauth.js";
+import type { StoredProfile } from "./profiles.js";
+
+export interface ApiEndpoints {
+  data: string;
+  analytics: string;
+  reporting: string;
+}
+
+export const GOOGLE_APIS: ApiEndpoints = {
+  data: "https://www.googleapis.com/youtube/v3",
+  analytics: "https://youtubeanalytics.googleapis.com/v2",
+  reporting: "https://youtubereporting.googleapis.com/v1",
+};
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+type Query = Record<string, string | number | boolean | undefined>;
+
+/** One authorized channel. Picks the right API (Data, Analytics or Reporting) for each call. */
+export class YouTubeClient {
+  constructor(
+    private readonly oauth: OAuthManager,
+    private readonly profile: StoredProfile,
+    private readonly apis: ApiEndpoints = GOOGLE_APIS,
+  ) {}
+
+  private async request<T>(url: string, init: RequestInit = {}, retry = true): Promise<T> {
+    const token = await this.oauth.accessToken(this.profile);
+    const response = await fetch(url, { ...init, headers: { ...init.headers, Authorization: `Bearer ${token}` } });
+    if (response.status === 401 && retry) {
+      this.oauth.forget(this.profile.profile);
+      return this.request<T>(url, init, false);
+    }
+    if (!response.ok) {
+      const body = (await response.json().catch(() => ({}))) as { error?: { message?: string; errors?: { reason?: string }[] } };
+      const reason = body.error?.errors?.[0]?.reason;
+      const hint =
+        reason === "quotaExceeded"
+          ? " The daily quota of this Google Cloud project is used up; it resets at midnight Pacific time."
+          : response.status === 403
+            ? " Check that the API is enabled in the Google Cloud project and that this account owns or manages the channel."
+            : "";
+      throw new ApiError(`YouTube API ${response.status}${reason ? ` (${reason})` : ""}: ${body.error?.message ?? response.statusText}.${hint}`, response.status);
+    }
+    const type = response.headers.get("content-type") ?? "";
+    return (type.includes("json") ? await response.json() : await response.text()) as T;
+  }
+
+  private url(base: string, path: string, query: Query = {}): string {
+    const url = new URL(`${base}${path}`);
+    for (const [key, value] of Object.entries(query)) {
+      if (value !== undefined && value !== "") url.searchParams.set(key, String(value));
+    }
+    return url.toString();
+  }
+
+  data<T>(path: string, query: Query): Promise<T> {
+    return this.request<T>(this.url(this.apis.data, path, query));
+  }
+
+  analytics<T>(query: Query): Promise<T> {
+    return this.request<T>(this.url(this.apis.analytics, "/reports", { ids: "channel==MINE", ...query }));
+  }
+
+  reporting<T>(path: string, query: Query = {}, init: RequestInit = {}): Promise<T> {
+    return this.request<T>(this.url(this.apis.reporting, path, query), init);
+  }
+
+  /** Report files are downloaded with the same authorization. */
+  download(url: string): Promise<string> {
+    return this.request<string>(url);
+  }
+}
+
+// ---------------------------------------------------------------- shapes and helpers
+
+export interface AnalyticsResponse {
+  columnHeaders?: { name: string }[];
+  rows?: (string | number)[][];
+}
+
+/** Turns an Analytics API answer into plain objects. */
+export function rowsToObjects(response: AnalyticsResponse): Record<string, string | number>[] {
+  const names = (response.columnHeaders ?? []).map((c) => c.name);
+  return (response.rows ?? []).map((row) => Object.fromEntries(names.map((name, i) => [name, row[i] as string | number])));
+}
+
+/** ISO 8601 duration (PT1H2M3S) to seconds. */
+export function durationSeconds(iso: string | undefined): number | undefined {
+  const m = iso?.match(/^P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/);
+  if (!m) return undefined;
+  const [, d, h, min, s] = m.map((x) => Number(x ?? 0));
+  return (d ?? 0) * 86400 + (h ?? 0) * 3600 + (min ?? 0) * 60 + (s ?? 0);
+}
+
+export function today(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+export function daysAgo(days: number): string {
+  return new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+}
+
+export function chunk<T>(items: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}

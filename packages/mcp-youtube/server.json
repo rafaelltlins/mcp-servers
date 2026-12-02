@@ -1,0 +1,45 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.rafaelltlins/mcp-youtube",
+  "title": "YouTube (unofficial)",
+  "description": "Read your YouTube channels: videos, analytics, retention, traffic sources, impressions and CTR.",
+  "repository": {
+    "url": "https://github.com/rafaelltlins/mcp-servers",
+    "source": "github",
+    "subfolder": "packages/mcp-youtube"
+  },
+  "websiteUrl": "https://github.com/rafaelltlins/mcp-servers/tree/main/packages/mcp-youtube",
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@rafaelltlins/mcp-youtube",
+      "version": "0.1.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "YOUTUBE_CLIENT_ID",
+          "description": "Client ID of your Google Cloud OAuth client (Desktop app).",
+          "isRequired": true,
+          "isSecret": false,
+          "format": "string"
+        },
+        {
+          "name": "YOUTUBE_CLIENT_SECRET",
+          "description": "Client secret of the same OAuth client.",
+          "isRequired": true,
+          "isSecret": true,
+          "format": "string"
+        },
+        {
+          "name": "YOUTUBE_MCP_HOME",
+          "description": "Folder for authorized profiles and cached reports. Defaults to %APPDATA%/mcp-youtube or ~/.config/mcp-youtube.",
+          "isRequired": false,
+          "format": "string"
+        }
+      ]
+    }
+  ]
+}

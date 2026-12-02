@@ -1,0 +1,54 @@
+{
+  "name": "@rafaelltlins/mcp-youtube",
+  "version": "0.1.0",
+  "description": "Unofficial MCP server for YouTube: channel, video, analytics, retention, traffic and reach data from the official APIs, for one or many channels.",
+  "mcpName": "io.github.rafaelltlins/mcp-youtube",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "mcp-youtube": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "README.pt-BR.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "youtube",
+    "youtube-analytics",
+    "youtube-data-api",
+    "youtube-reporting-api"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rafaelltlins/mcp-servers.git",
+    "directory": "packages/mcp-youtube"
+  },
+  "homepage": "https://github.com/rafaelltlins/mcp-servers/tree/main/packages/mcp-youtube#readme",
+  "bugs": "https://github.com/rafaelltlins/mcp-servers/issues",
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "prepublishOnly": "npm run build"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0"
+  }
+}

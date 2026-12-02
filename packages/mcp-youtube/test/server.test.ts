@@ -1,0 +1,347 @@
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { createServer as createHttpServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { aggregateReach, parseCsv, retentionAt } from "../src/channel.js";
+import { emailFromIdToken } from "../src/oauth.js";
+import { createServer } from "../src/server.js";
+
+const CHANNEL = {
+  id: "UC123",
+  snippet: { title: "Test Channel", customUrl: "@test", publishedAt: "2026-09-01T00:00:00Z" },
+  statistics: { viewCount: "1000", subscriberCount: "50", videoCount: "2" },
+  contentDetails: { relatedPlaylists: { uploads: "UU123" } },
+};
+const VIDEOS: Record<string, unknown> = {
+  vidLong: {
+    id: "vidLong",
+    snippet: { title: "Long video", publishedAt: "2026-10-01T00:00:00Z", tags: ["a"] },
+    contentDetails: { duration: "PT10M" },
+    statistics: { viewCount: "900", likeCount: "40", commentCount: "5" },
+    status: { privacyStatus: "public" },
+  },
+  vidShort: {
+    id: "vidShort",
+    snippet: { title: "Short", publishedAt: "2026-10-05T00:00:00Z" },
+    contentDetails: { duration: "PT45S" },
+    statistics: { viewCount: "100" },
+    status: { privacyStatus: "public" },
+  },
+};
+const ID_TOKEN = `x.${Buffer.from(JSON.stringify({ email: "owner@example.com" })).toString("base64url")}.y`;
+
+function analyticsAnswer(params: URLSearchParams) {
+  const dims = params.get("dimensions");
+  if (dims === "elapsedVideoTimeRatio") {
+    return {
+      columnHeaders: [{ name: "elapsedVideoTimeRatio" }, { name: "audienceWatchRatio" }, { name: "relativeRetentionPerformance" }],
+      rows: [
+        [0.0, 1.0, 0.5],
+        [0.05, 0.6, 0.5],
+        [0.1, 0.5, 0.5],
+        [1.0, 0.2, 0.5],
+      ],
+    };
+  }
+  if (dims === "insightTrafficSourceType") {
+    return {
+      columnHeaders: [{ name: "insightTrafficSourceType" }, { name: "views" }, { name: "estimatedMinutesWatched" }],
+      rows: [
+        ["SUBSCRIBER", 10, 30],
+        ["YT_SEARCH", 5, 12],
+      ],
+    };
+  }
+  if (dims === "day") {
+    return {
+      columnHeaders: [{ name: "day" }, { name: "views" }],
+      rows: [
+        ["2026-10-01", 3],
+        ["2026-10-02", 4],
+      ],
+    };
+  }
+  if (dims === "creatorContentType") {
+    return {
+      columnHeaders: [{ name: "creatorContentType" }, { name: "views" }],
+      rows: [
+        ["videoOnDemand", 900],
+        ["shorts", 100],
+      ],
+    };
+  }
+  return {
+    columnHeaders: params.get("metrics")!.split(",").map((name) => ({ name })),
+    rows: [params.get("metrics")!.split(",").map((_, i) => i + 1)],
+  };
+}
+
+const REACH_CSV = [
+  "date,channel_id,video_id,traffic_source_type,video_thumbnail_impressions,video_thumbnail_impressions_ctr",
+  "20261020,UC123,vidLong,1,800,0.05",
+  "20261020,UC123,vidLong,3,200,0.10",
+  "20261020,UC123,vidShort,1,100,0.02",
+].join("\n");
+
+describe("mcp-youtube", () => {
+  let google: Server;
+  let base: string;
+  let home: string;
+  let mcp: Client;
+  let opened: string[];
+  let tokenRequests: URLSearchParams[];
+  let createdJobs: string[];
+  let downloads: number;
+  let refreshFails: boolean;
+
+  const connect = async (credentials = true) => {
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await createServer({
+      home,
+      clientId: credentials ? "client-id" : undefined,
+      clientSecret: credentials ? "client-secret" : undefined,
+      endpoints: { authUrl: `${base}/auth`, tokenUrl: `${base}/token` },
+      apis: { data: `${base}/data`, analytics: `${base}/analytics`, reporting: `${base}/reporting` },
+      openUrl: (url) => {
+        opened.push(url);
+      },
+    }).connect(serverTransport);
+    mcp = new Client({ name: "test", version: "1.0.0" });
+    await mcp.connect(clientTransport);
+  };
+
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const result = (await mcp.callTool({ name, arguments: args })) as { content: { text: string }[]; isError?: boolean };
+    return { data: JSON.parse(result.content[0]!.text), isError: result.isError === true };
+  };
+
+  /** Runs auth_start and plays the browser: follows the redirect back with a code. */
+  const authorize = async (profile = "my-channel") => {
+    const before = opened.length;
+    const pending = call("auth_start", { profile, wait_seconds: 5 });
+    while (opened.length === before) await new Promise((r) => setTimeout(r, 5));
+    const consent = new URL(opened.at(-1)!);
+    const back = new URL(consent.searchParams.get("redirect_uri")!);
+    back.searchParams.set("code", "auth-code");
+    back.searchParams.set("state", consent.searchParams.get("state")!);
+    const page = await fetch(back);
+    expect(page.status).toBe(200);
+    return pending;
+  };
+
+  beforeEach(async () => {
+    opened = [];
+    tokenRequests = [];
+    createdJobs = [];
+    downloads = 0;
+    refreshFails = false;
+    home = await mkdtemp(join(tmpdir(), "mcp-youtube-"));
+    google = createHttpServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const c of req) chunks.push(c as Buffer);
+      const body = Buffer.concat(chunks).toString();
+      const url = new URL(req.url!, base);
+      const json = (status: number, data: unknown) => {
+        res.writeHead(status, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(data));
+      };
+      if (url.pathname === "/token") {
+        const form = new URLSearchParams(body);
+        tokenRequests.push(form);
+        if (form.get("grant_type") === "refresh_token" && refreshFails) return json(400, { error: "invalid_grant" });
+        return json(200, {
+          access_token: "access-1",
+          expires_in: 3600,
+          refresh_token: form.get("grant_type") === "authorization_code" ? "refresh-1" : undefined,
+          scope: "openid email https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/yt-analytics.readonly",
+          id_token: ID_TOKEN,
+        });
+      }
+      if (req.headers.authorization !== "Bearer access-1") return json(401, { error: { message: "no auth" } });
+      if (url.pathname === "/data/channels") return json(200, { items: [CHANNEL] });
+      if (url.pathname === "/data/playlistItems") {
+        return json(200, { items: [{ contentDetails: { videoId: "vidLong" } }, { contentDetails: { videoId: "vidShort" } }] });
+      }
+      if (url.pathname === "/data/videos") {
+        return json(200, { items: url.searchParams.get("id")!.split(",").map((id) => VIDEOS[id]).filter(Boolean) });
+      }
+      if (url.pathname === "/analytics/reports") {
+        if (url.searchParams.get("ids") !== "channel==MINE") return json(400, { error: { message: "bad ids" } });
+        return json(200, analyticsAnswer(url.searchParams));
+      }
+      if (url.pathname === "/reporting/reportTypes") {
+        return json(200, { reportTypes: [{ id: "channel_basic_a2" }, { id: "channel_reach_basic_a1" }, { id: "channel_reach_combined_a1" }] });
+      }
+      if (url.pathname === "/reporting/jobs" && req.method === "POST") {
+        const { reportTypeId } = JSON.parse(body);
+        createdJobs.push(reportTypeId);
+        return json(200, { id: `job-${reportTypeId}`, reportTypeId });
+      }
+      if (url.pathname === "/reporting/jobs") {
+        return json(200, { jobs: createdJobs.map((t) => ({ id: `job-${t}`, reportTypeId: t, createTime: "2026-10-19T00:00:00Z" })) });
+      }
+      if (url.pathname === "/reporting/jobs/job-channel_reach_basic_a1/reports") {
+        return json(200, {
+          reports: [
+            { id: "r1", startTime: "2026-10-20T07:00:00Z", endTime: "2026-10-21T07:00:00Z", createTime: "2026-10-22T00:00:00Z", downloadUrl: `${base}/download/r1` },
+          ],
+        });
+      }
+      if (url.pathname.startsWith("/reporting/jobs/")) return json(200, {});
+      if (url.pathname === "/download/r1") {
+        downloads++;
+        res.writeHead(200, { "Content-Type": "text/csv" });
+        return res.end(REACH_CSV);
+      }
+      return json(404, { error: { message: `unexpected ${url.pathname}` } });
+    });
+    await new Promise<void>((r) => google.listen(0, "127.0.0.1", () => r()));
+    base = `http://127.0.0.1:${(google.address() as AddressInfo).port}`;
+  });
+
+  afterEach(async () => {
+    await mcp?.close();
+    await new Promise((r) => google.close(() => r(undefined)));
+    await rm(home, { recursive: true, force: true });
+  });
+
+  it("authorizes a profile through the browser and never exposes the token", async () => {
+    await connect();
+    const { data, isError } = await authorize();
+    expect(isError).toBe(false);
+    expect(data.status).toBe("authorized");
+    expect(data.profile.channel).toEqual({ id: "UC123", title: "Test Channel", handle: "@test" });
+    expect(data.profile.account_email).toBe("owner@example.com");
+    expect(JSON.stringify(data)).not.toContain("refresh-1");
+
+    const consent = new URL(opened[0]!);
+    const scopes = consent.searchParams.get("scope")!.split(" ");
+    expect(scopes).toContain("https://www.googleapis.com/auth/yt-analytics.readonly");
+    expect(scopes.every((s) => !/youtube$|youtube\.upload|youtube\.force-ssl/.test(s))).toBe(true);
+    expect(consent.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(tokenRequests[0]!.get("code_verifier")).toBeTruthy();
+
+    const saved = JSON.parse(await readFile(join(home, "profiles", "my-channel.json"), "utf8"));
+    expect(saved.refresh_token).toBe("refresh-1");
+
+    const status = await call("auth_status", {});
+    expect(status.data.profiles).toHaveLength(1);
+    expect(JSON.stringify(status.data)).not.toContain("refresh-1");
+  });
+
+  it("returns pending with the URL when the browser does not come back in time", async () => {
+    await connect();
+    const { data } = await call("auth_start", { profile: "slow", wait_seconds: 0 });
+    expect(data.status).toBe("pending");
+    expect(data.sign_in_url).toContain("client_id=client-id");
+    const status = await call("auth_status", { profile: "slow" });
+    expect(status.data.pending[0].profile).toBe("slow");
+    await call("auth_remove", { profile: "slow" }); // closes the waiting listener
+  });
+
+  it("explains missing credentials and unknown profiles", async () => {
+    await connect(false);
+    const start = await call("auth_start", { profile: "x", wait_seconds: 0 });
+    expect(start.isError).toBe(true);
+    expect(start.data.error).toContain("YOUTUBE_CLIENT_ID");
+    const overview = await call("channel_overview", { profile: "nobody" });
+    expect(overview.isError).toBe(true);
+    expect(overview.data.error).toContain("auth_start");
+    const bad = await call("channel_overview", { profile: "../etc" });
+    expect(bad.data.error).toContain("Invalid profile name");
+  });
+
+  it("lists videos and builds a video report with retention at 30 s", async () => {
+    await connect();
+    await authorize();
+    const list = await call("list_videos", { profile: "my-channel" });
+    expect(list.data.videos.map((v: { id: string }) => v.id)).toEqual(["vidLong", "vidShort"]);
+    expect(list.data.videos[1].likely_short).toBe(true);
+    expect(list.data.videos[0].duration_s).toBe(600);
+
+    const report = await call("video_report", { profile: "my-channel", video_id: "vidLong", daily: true });
+    expect(report.isError).toBe(false);
+    expect(report.data.metrics.views).toBe(1);
+    expect(report.data.traffic_sources[0]).toEqual({ source: "SUBSCRIBER", views: 10, minutes: 30 });
+    // 30 s of 600 s = ratio 0.05 -> 0.6
+    expect(report.data.retention.at_30s).toBe(0.6);
+    expect(report.data.daily).toHaveLength(2);
+  });
+
+  it("asks to authorize again when the refresh token was revoked", async () => {
+    await connect();
+    await authorize();
+    await mcp.close();
+    refreshFails = true;
+    await connect(); // a new process has no access token in memory
+    const res = await call("channel_overview", { profile: "my-channel" });
+    expect(res.isError).toBe(true);
+    expect(res.data.error).toContain("auth_start again");
+  });
+
+  it("sets up reach jobs once and sums impressions with a weighted CTR", async () => {
+    await connect();
+    await authorize();
+    const before = await call("reach_metrics", { profile: "my-channel" });
+    expect(before.data.status).toBe("not_set_up");
+
+    const setup = await call("reach_setup", { profile: "my-channel" });
+    expect(setup.data.created.map((j: { report_type: string }) => j.report_type)).toEqual(["channel_reach_basic_a1", "channel_reach_combined_a1"]);
+    const again = await call("reach_setup", { profile: "my-channel" });
+    expect(again.data.created).toEqual([]);
+
+    const reach = await call("reach_metrics", { profile: "my-channel" });
+    expect(reach.data.status).toBe("ok");
+    const long = reach.data.videos.find((v: { video_id: string }) => v.video_id === "vidLong");
+    expect(long.impressions).toBe(1000);
+    expect(long.ctr).toBe(0.06); // (800*0.05 + 200*0.10) / 1000
+    await call("reach_metrics", { profile: "my-channel" });
+    expect(downloads).toBe(1); // cached after the first download
+  });
+
+  it("writes a snapshot file and returns only its path", async () => {
+    await connect();
+    await authorize();
+    await call("reach_setup", { profile: "my-channel" });
+    const out = join(home, "channel", "snapshots");
+    const res = await call("snapshot", { profile: "my-channel", output_dir: out });
+    expect(res.isError).toBe(false);
+    expect(res.data.videos).toBe(2);
+    const [file] = await readdir(out);
+    const snap = JSON.parse(await readFile(join(out, file!), "utf8"));
+    expect(snap.format).toBe("mcp-youtube.snapshot/1");
+    expect(snap.videos[0].analytics.retention.at_30s).toBe(0.6);
+    expect(snap.videos[0].reach.impressions).toBe(1000);
+    expect(snap.content_types).toHaveLength(2);
+
+    const relative = await call("snapshot", { profile: "my-channel", output_dir: "relative/dir" });
+    expect(relative.isError).toBe(true);
+  });
+});
+
+describe("helpers", () => {
+  it("parses quoted CSV and aggregates per day and video", () => {
+    const table = parseCsv('date,video_id,video_thumbnail_impressions,video_thumbnail_impressions_ctr\r\n20261020,"a",10,0.1\r\n20261020,a,30,0.2\r\n');
+    expect(aggregateReach(table)).toEqual([{ date: "2026-10-20", video_id: "a", impressions: 40, ctr: 0.175 }]);
+  });
+
+  it("interpolates the retention curve", () => {
+    const points = [
+      { ratio: 0, watch_ratio: 1 },
+      { ratio: 0.1, watch_ratio: 0.5 },
+    ];
+    expect(retentionAt(points, 0.05)).toBe(0.75);
+    expect(retentionAt(points, 2)).toBeUndefined();
+  });
+
+  it("reads the email from an id token", () => {
+    expect(emailFromIdToken(ID_TOKEN)).toBe("owner@example.com");
+    expect(emailFromIdToken("garbage")).toBeUndefined();
+  });
+});

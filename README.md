@@ -11,6 +11,7 @@ Each server has its own version, dependencies and documentation, so you only ins
 | Server | What it does | Docs |
 | --- | --- | --- |
 | [mcp-omniakey](packages/mcp-omniakey) | Unofficial OmniaKey server: chat plus image, video and audio generation | [EN](packages/mcp-omniakey/README.md) · [PT-BR](packages/mcp-omniakey/README.pt-BR.md) |
+| [mcp-youtube](packages/mcp-youtube) | Unofficial YouTube server: videos, analytics, retention, traffic sources, impressions and CTR for one or many channels | [EN](packages/mcp-youtube/README.md) · [PT-BR](packages/mcp-youtube/README.pt-BR.md) |
 
 ## Documentation
 

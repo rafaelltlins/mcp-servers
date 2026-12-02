@@ -82,3 +82,11 @@ This comparison reflects the official server at v0.1.0 and should be reviewed as
 - **Costs:** the description of every paid tool says so. Every paid media task uses an idempotency key, so a retry isn't charged twice.
 - **Local files:** only known media extensions can be uploaded, so a malicious instruction can't send a file such as a private key.
 - **Tool count:** tools are grouped by media type, with the model as a parameter, to keep the client's context small.
+
+## mcp-youtube
+
+- **No Google client library:** the server calls the REST endpoints with `fetch`. The `googleapis` package is very large, and three APIs with a handful of endpoints each don't need it. This also lets the tests run against a simulated Google server.
+- **One server for three APIs:** tools are named by what they answer (a video's report, impressions and CTR), not by the API behind them, so a new data source can be added without changing how clients use it.
+- **Credentials:** the OAuth client ID and secret come from environment variables, as in every server here. Each channel's refresh token is created by a browser sign-in, so it can't come from the environment: it is stored per profile in the user's configuration folder, outside any project, and no tool returns it.
+- **Read-only first:** the first version asks only for read scopes. Writing (titles, descriptions, thumbnails, uploads) will need separate profiles with write scopes, enabled on purpose, and a preview before each change. Uploads made through an API project that hasn't passed Google's audit stay private, so that part also depends on the audit.
+- **Long sign-in:** `auth_start` waits at most 50 seconds and then returns the sign-in URL. The sign-in stays open for 10 minutes and `auth_status` reports it.

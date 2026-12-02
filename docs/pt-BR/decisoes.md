@@ -82,3 +82,11 @@ Esta comparação reflete o servidor oficial na v0.1.0 e deve ser revista confor
 - **Custos:** a descrição de cada ferramenta paga informa isso. Toda tarefa de mídia paga usa uma chave de idempotência, para que uma nova tentativa não seja cobrada duas vezes.
 - **Arquivos locais:** só extensões conhecidas de mídia podem ser enviadas, para que uma instrução maliciosa não envie um arquivo como uma chave privada.
 - **Quantidade de ferramentas:** as ferramentas são agrupadas por tipo de mídia, com o modelo como parâmetro, para manter pequeno o contexto do cliente.
+
+## mcp-youtube
+
+- **Sem a biblioteca do Google:** o servidor chama os endpoints REST com `fetch`. O pacote `googleapis` é muito grande, e três APIs com poucos endpoints cada não precisam dele. Isso também permite testar contra um servidor do Google simulado.
+- **Um servidor para três APIs:** as ferramentas têm o nome do que respondem (o relatório de um vídeo, impressões e CTR), e não da API por trás, então uma nova fonte de dados pode entrar sem mudar o uso pelos clientes.
+- **Credenciais:** o client ID e o secret do OAuth vêm de variáveis de ambiente, como em todo servidor daqui. O refresh token de cada canal nasce de um login no navegador, então não pode vir do ambiente: fica salvo por perfil na pasta de configuração do usuário, fora de qualquer projeto, e nenhuma ferramenta o devolve.
+- **Primeiro só leitura:** a primeira versão pede só permissões de leitura. Escrever (títulos, descrições, miniaturas, uploads) vai exigir perfis separados com permissão de escrita, ligados de propósito, e uma prévia antes de cada mudança. Uploads feitos por um projeto de API que não passou pela auditoria do Google ficam privados, então essa parte também depende da auditoria.
+- **Login demorado:** o `auth_start` espera no máximo 50 segundos e então devolve o link do login. O login fica aberto por 10 minutos e o `auth_status` informa a situação.

@@ -11,6 +11,7 @@ Cada servidor tem versão, dependências e documentação próprias, então voc�
 | Servidor | O que faz | Documentação |
 | --- | --- | --- |
 | [mcp-omniakey](packages/mcp-omniakey) | Servidor não oficial da OmniaKey: chat e geração de imagem, vídeo e áudio | [EN](packages/mcp-omniakey/README.md) · [PT-BR](packages/mcp-omniakey/README.pt-BR.md) |
+| [mcp-youtube](packages/mcp-youtube) | Servidor não oficial do YouTube: vídeos, analytics, retenção, origens de tráfego, impressões e CTR de um ou vários canais | [EN](packages/mcp-youtube/README.md) · [PT-BR](packages/mcp-youtube/README.pt-BR.md) |
 
 ## Documentação
 
