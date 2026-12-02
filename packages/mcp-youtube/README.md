@@ -87,6 +87,7 @@ All tools are free; they only use your project's daily API quota (10,000 units f
 - **Data lag:** Analytics data usually arrives 2 to 3 days late. A video published yesterday has no analytics yet.
 - **Impressions and CTR start when you ask:** YouTube produces reach files only from the day `reach_setup` runs, roughly 2 days later, and older days may not be available.
 - **History:** run `snapshot` once a day into a folder of the channel; the files become the channel's history for any analysis tool.
+- **Daily series:** each video's series starts on its publication day, and the channel's series on its first video's (or the last `daily_days` days), so files don't fill up with empty days.
 - **Shorts:** `likely_short` is a guess from duration. The snapshot's `content_types` uses Analytics' own split.
 
 ## Google Cloud setup

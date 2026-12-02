@@ -11,7 +11,7 @@ import {
   videoReport,
   type RetentionPoint,
 } from "./channel.js";
-import type { YouTubeClient } from "./youtube.js";
+import { dayBefore, daysAgo, type YouTubeClient } from "./youtube.js";
 
 export const SNAPSHOT_FORMAT = "mcp-youtube.snapshot/1";
 
@@ -26,7 +26,7 @@ function sampleCurve(points: RetentionPoint[]): RetentionPoint[] {
  */
 export async function takeSnapshot(
   client: YouTubeClient,
-  options: { outputDir: string; cacheDir: string; maxVideos: number; dailyDays: number },
+  options: { outputDir: string; cacheDir: string; maxVideos: number; dailyDays?: number },
 ) {
   if (!isAbsolute(options.outputDir)) throw new Error("output_dir must be an absolute path.");
   const takenAt = new Date();
@@ -43,7 +43,16 @@ export async function takeSnapshot(
     reach && "videos" in reach && reach.videos ? reach.videos.map((v) => [v.video_id, v] as const) : [],
   );
 
-  const daily = await channelDaily(client, options.dailyDays).catch((e: unknown) => {
+  // The channel series starts at its first video (or the last `dailyDays` days): earlier days are all zero.
+  const firstVideo = videos.map((v) => v.published_at).filter((d): d is string => !!d).sort()[0];
+  const dailyStart = options.dailyDays
+    ? daysAgo(options.dailyDays)
+    : firstVideo
+      ? dayBefore(firstVideo)
+      : channel.published_at
+        ? dayBefore(channel.published_at)
+        : daysAgo(90);
+  const daily = await channelDaily(client, dailyStart).catch((e: unknown) => {
     errors.channel_daily = message(e);
     return undefined;
   });
@@ -56,7 +65,7 @@ export async function takeSnapshot(
   for (const v of videos) {
     const published = v.privacy === "public" || !v.privacy;
     const report = published
-      ? await videoReport(client, v.id, { durationS: v.duration_s, daily: true })
+      ? await videoReport(client, v.id, { publishedAt: v.published_at, durationS: v.duration_s, daily: true })
       : undefined;
     perVideo.push({
       ...v,

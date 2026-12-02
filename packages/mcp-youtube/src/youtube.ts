@@ -109,6 +109,14 @@ export function daysAgo(days: number): string {
   return new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
 }
 
+/**
+ * The day before an ISO timestamp, as YYYY-MM-DD. Analytics counts days in Pacific time, so a video published
+ * early in the UTC day may already have views on the previous Pacific day.
+ */
+export function dayBefore(iso: string): string {
+  return new Date(Date.parse(iso.slice(0, 10)) - 86_400_000).toISOString().slice(0, 10);
+}
+
 export function chunk<T>(items: T[], size: number): T[][] {
   const out: T[][] = [];
   for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));

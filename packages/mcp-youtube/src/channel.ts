@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { chunk, daysAgo, durationSeconds, rowsToObjects, today, type AnalyticsResponse, type YouTubeClient } from "./youtube.js";
+import { chunk, dayBefore, daysAgo, durationSeconds, rowsToObjects, today, type AnalyticsResponse, type YouTubeClient } from "./youtube.js";
 
 /** Analytics has no "lifetime" switch: a start date before YouTube existed covers everything. */
 export const LIFETIME_START = "2005-02-14";
@@ -155,9 +155,18 @@ export interface VideoReport {
 export async function videoReport(
   client: YouTubeClient,
   videoId: string,
-  options: { start?: string; end?: string; durationS?: number; daily?: boolean; retention?: boolean; traffic?: boolean } = {},
+  options: {
+    start?: string;
+    end?: string;
+    /** Publication time: the default start, so a daily series doesn't carry thousands of empty days since 2005. */
+    publishedAt?: string;
+    durationS?: number;
+    daily?: boolean;
+    retention?: boolean;
+    traffic?: boolean;
+  } = {},
 ): Promise<VideoReport> {
-  const start = options.start ?? LIFETIME_START;
+  const start = options.start ?? (options.publishedAt ? dayBefore(options.publishedAt) : LIFETIME_START);
   const end = options.end ?? today();
   const report: VideoReport = { video_id: videoId, period: { start, end } };
   const errors: Record<string, string> = {};
@@ -250,9 +259,10 @@ export function retentionAt(points: RetentionPoint[], ratio: number): number | u
   return round(sorted[sorted.length - 1]!.watch_ratio);
 }
 
-export async function channelDaily(client: YouTubeClient, days: number) {
+/** Channel-wide daily series from `start` (YYYY-MM-DD) to today. */
+export async function channelDaily(client: YouTubeClient, start: string) {
   const res = await client.analytics<AnalyticsResponse>({
-    startDate: daysAgo(days),
+    startDate: start,
     endDate: today(),
     dimensions: "day",
     metrics: "views,estimatedMinutesWatched,subscribersGained,subscribersLost",

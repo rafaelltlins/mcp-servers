@@ -201,7 +201,7 @@ export function createServer(options: ServerOptions): McpServer {
       inputSchema: {
         profile: profileArg,
         video_id: z.string().min(1),
-        start_date: dateArg.optional().describe("Default: the whole life of the video."),
+        start_date: dateArg.optional().describe("Default: the day the video was published."),
         end_date: dateArg.optional().describe("Default: today."),
         daily: z.boolean().default(false),
       },
@@ -210,7 +210,13 @@ export function createServer(options: ServerOptions): McpServer {
     guarded(async ({ profile, video_id, start_date, end_date, daily }) => {
       const yt = await client(profile);
       const [details] = await videoDetails(yt, [video_id]);
-      const report = await videoReport(yt, video_id, { start: start_date, end: end_date, durationS: details?.duration_s, daily });
+      const report = await videoReport(yt, video_id, {
+        start: start_date,
+        end: end_date,
+        publishedAt: details?.published_at,
+        durationS: details?.duration_s,
+        daily,
+      });
       return ok({ video: details, ...report }, !!report.errors && !report.metrics);
     }),
   );
@@ -297,7 +303,13 @@ export function createServer(options: ServerOptions): McpServer {
         profile: profileArg,
         output_dir: z.string().min(1).describe("Absolute folder for the snapshot files, usually inside the channel's own folder."),
         max_videos: z.number().int().min(1).max(500).default(200),
-        daily_days: z.number().int().min(7).max(365).default(90).describe("Days of channel-wide daily series."),
+        daily_days: z
+          .number()
+          .int()
+          .min(7)
+          .max(3650)
+          .optional()
+          .describe("Days of the channel-wide daily series. Default: from the channel's first video. Each video's series always starts at its publication."),
       },
       annotations: { readOnlyHint: false, idempotentHint: false, openWorldHint: true },
     },

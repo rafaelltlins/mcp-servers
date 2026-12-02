@@ -36,7 +36,10 @@ const VIDEOS: Record<string, unknown> = {
 };
 const ID_TOKEN = `x.${Buffer.from(JSON.stringify({ email: "owner@example.com" })).toString("base64url")}.y`;
 
+const analyticsCalls: URLSearchParams[] = [];
+
 function analyticsAnswer(params: URLSearchParams) {
+  analyticsCalls.push(params);
   const dims = params.get("dimensions");
   if (dims === "elapsedVideoTimeRatio") {
     return {
@@ -310,7 +313,14 @@ describe("mcp-youtube", () => {
     await authorize();
     await call("reach_setup", { profile: "my-channel" });
     const out = join(home, "channel", "snapshots");
+    analyticsCalls.length = 0;
     const res = await call("snapshot", { profile: "my-channel", output_dir: out });
+    // Daily series start the day before publication (Pacific time), never at 2005.
+    const dailyStarts = analyticsCalls
+      .filter((p) => p.get("dimensions") === "day")
+      .map((p) => [p.get("filters") ?? "channel", p.get("startDate")]);
+    expect(dailyStarts).toContainEqual(["channel", "2026-09-30"]);
+    expect(dailyStarts).toContainEqual(["video==vidLong", "2026-09-30"]);
     expect(res.isError).toBe(false);
     expect(res.data.videos).toBe(2);
     const [file] = await readdir(out);

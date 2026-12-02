@@ -87,6 +87,7 @@ Todas são gratuitas; só usam a cota diária da API do seu projeto (10.000 unid
 - **Atraso dos dados:** o Analytics costuma chegar com 2 a 3 dias de atraso. Um vídeo publicado ontem ainda não tem analytics.
 - **Impressões e CTR começam quando você pede:** o YouTube só gera os arquivos de alcance a partir do dia em que o `reach_setup` roda, cerca de 2 dias depois, e os dias anteriores podem não vir.
 - **Histórico:** rode o `snapshot` uma vez por dia numa pasta do canal; os arquivos viram o histórico do canal para qualquer ferramenta de análise.
+- **Séries diárias:** a série de cada vídeo começa no dia da publicação, e a do canal no dia do primeiro vídeo (ou nos últimos `daily_days` dias), para os arquivos não se encherem de dias vazios.
 - **Shorts:** `likely_short` é um palpite pela duração. O `content_types` do snapshot usa a divisão do próprio Analytics.
 
 ## Configuração no Google Cloud
