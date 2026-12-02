@@ -20,7 +20,7 @@ An MCP server that lets AI assistants use [OmniaKey](https://omniakey.com): chat
 **Claude Code**
 
 ```bash
-claude mcp add --transport stdio --env OMNIAKEY_API_KEY=your-key omniakey -- npx -y @rafaelltlins/mcp-omniakey
+claude mcp add omniakey --transport stdio --env OMNIAKEY_API_KEY=your-key -- npx -y @rafaelltlins/mcp-omniakey
 ```
 
 **Claude Desktop, Cursor and other clients with a JSON configuration**

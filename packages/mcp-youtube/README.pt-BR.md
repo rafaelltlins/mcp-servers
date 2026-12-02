@@ -28,7 +28,7 @@ Esta versão é **somente leitura**: pede ao Google só permissões de leitura e
 **Claude Code**
 
 ```bash
-claude mcp add --transport stdio --env YOUTUBE_CLIENT_ID=seu-id --env YOUTUBE_CLIENT_SECRET=seu-secret youtube -- npx -y @rafaelltlins/mcp-youtube
+claude mcp add youtube --transport stdio --env YOUTUBE_CLIENT_ID=seu-id --env YOUTUBE_CLIENT_SECRET=seu-secret -- npx -y @rafaelltlins/mcp-youtube
 ```
 
 **Claude Desktop, Cursor e outros clientes com configuração em JSON**

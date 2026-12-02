@@ -28,7 +28,7 @@ This version is **read-only**: it asks Google only for read scopes and cannot ch
 **Claude Code**
 
 ```bash
-claude mcp add --transport stdio --env YOUTUBE_CLIENT_ID=your-id --env YOUTUBE_CLIENT_SECRET=your-secret youtube -- npx -y @rafaelltlins/mcp-youtube
+claude mcp add youtube --transport stdio --env YOUTUBE_CLIENT_ID=your-id --env YOUTUBE_CLIENT_SECRET=your-secret -- npx -y @rafaelltlins/mcp-youtube
 ```
 
 **Claude Desktop, Cursor and other clients with JSON configuration**
