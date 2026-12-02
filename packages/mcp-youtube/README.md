@@ -92,11 +92,7 @@ All tools are free; they only use your project's daily API quota (10,000 units f
 
 ## Google Cloud setup
 
-1. Create a project at <https://console.cloud.google.com>.
-2. In **APIs & Services > Library**, enable **YouTube Data API v3**, **YouTube Analytics API** and **YouTube Reporting API**.
-3. In **Google Auth Platform** (OAuth consent screen), choose **External**, fill in the app name and your email, and add the scopes `youtube.readonly` and `yt-analytics.readonly`.
-4. Under **Audience**, add your Google accounts as test users, then click **Publish app** to move it to **In production**. In testing mode, sign-ins expire every 7 days. Unverified apps in production show a warning at sign-in, which is fine for your own use.
-5. In **Clients**, create an OAuth client of type **Desktop app** and copy its client ID and secret into the configuration above.
+In short: a Google Cloud project with the three APIs enabled, a published consent screen with the two read-only scopes, and a **Desktop app** OAuth client. The step-by-step guide, with the pitfalls and the fixes for common errors, is in **[GOOGLE_CLOUD.md](GOOGLE_CLOUD.md)**.
 
 ## Development
 
