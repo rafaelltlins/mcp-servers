@@ -107,6 +107,10 @@ npm test --workspace @rafaelltlins/mcp-youtube
 
 The tests run against a simulated Google server: sign-in, token refresh, every API and the reach files.
 
+## Privacy
+
+See the [privacy policy](PRIVACY.md).
+
 ## License
 
 [MIT](LICENSE)
