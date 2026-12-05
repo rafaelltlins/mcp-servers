@@ -5,7 +5,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 
-import { LIFETIME_START, listVideos, message, myChannel, myChannels, reachMetrics, setupReach, videoDetails, videoReport } from "./channel.js";
+import { commentThreads, LIFETIME_START, listVideos, message, myChannel, myChannels, reachMetrics, setupReach, videoDetails, videoReport } from "./channel.js";
 import { OAuthManager, type OAuthOptions } from "./oauth.js";
 import { assertProfileName, ProfileStore, publicProfile } from "./profiles.js";
 import { takeSnapshot } from "./snapshot.js";
@@ -21,6 +21,8 @@ export interface ServerOptions extends OAuthOptions {
   /** Folder for profiles and cached report files. */
   home: string;
   apis?: ApiEndpoints;
+  /** API key for public Data API reads that the read-only sign-in cannot do (comments). */
+  apiKey?: string;
 }
 
 const profileArg = z
@@ -187,6 +189,52 @@ export function createServer(options: ServerOptions): McpServer {
       annotations: READ,
     },
     guarded(async ({ profile, video_ids }) => ok({ videos: await videoDetails(await client(profile), video_ids, true) })),
+  );
+
+  server.registerTool(
+    "comments",
+    {
+      title: "Comments",
+      description:
+        "Public comments of one video, or of every video of the channel, with their replies (up to 5 each), newest activity first. " +
+        "Each thread says whether the channel owner wrote it or answered it (answered_by_owner), so you can list what still needs a reply. " +
+        "Comments held for review in YouTube Studio are not returned. Free (1 quota unit per 100 threads).",
+      inputSchema: {
+        profile: profileArg,
+        video_id: z.string().min(1).optional().describe("Only this video. Default: every video of the channel."),
+        since: z
+          .string()
+          .regex(/^\d{4}-\d{2}-\d{2}(T[\d:.]+Z)?$/, "Use YYYY-MM-DD or an ISO timestamp")
+          .optional()
+          .describe("Only threads with a comment or reply at or after this date or ISO timestamp (UTC)."),
+        unanswered_only: z.boolean().default(false).describe("Only threads the owner neither wrote nor answered."),
+        max_results: z.number().int().min(1).max(100).default(50),
+      },
+      annotations: READ,
+    },
+    guarded(async ({ profile, video_id, since, unanswered_only, max_results }) => {
+      if (!options.apiKey) {
+        return ok(
+          {
+            error:
+              "Reading comments needs YOUTUBE_API_KEY: an API key of the same Google Cloud project, restricted to the YouTube Data API v3. " +
+              "Google only lets a sign-in list comments with a scope that can also manage them, and this server stays read-only. " +
+              "Setup: GOOGLE_CLOUD.md, part 8.",
+          },
+          true,
+        );
+      }
+      const yt = await client(profile);
+      const channel = await myChannel(yt);
+      const threads = await commentThreads(yt, channel.id, options.apiKey, { videoId: video_id, since, max: unanswered_only ? 100 : max_results });
+      const shown = (unanswered_only ? threads.filter((t) => !t.answered_by_owner) : threads).slice(0, max_results);
+      return ok({
+        channel: channel.title,
+        threads: shown,
+        unanswered: threads.filter((t) => !t.answered_by_owner).length,
+        reply_in_studio: `https://studio.youtube.com/channel/${channel.id}/comments/inbox`,
+      });
+    }),
   );
 
   // ------------------------------------------------------------ analytics (Analytics API)

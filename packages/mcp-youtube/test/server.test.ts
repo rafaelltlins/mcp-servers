@@ -85,6 +85,23 @@ function analyticsAnswer(params: URLSearchParams) {
   };
 }
 
+const comment = (id: string, author: string, channelId: string, text: string, publishedAt: string) => ({
+  id,
+  snippet: { videoId: "vidLong", textDisplay: text, authorDisplayName: author, authorChannelId: { value: channelId }, likeCount: 0, publishedAt, updatedAt: publishedAt },
+});
+const COMMENT_THREADS = [
+  {
+    id: "t-new",
+    snippet: { videoId: "vidLong", totalReplyCount: 0, topLevelComment: comment("c-new", "Viewer B", "UCviewerB", "Amém!", "2026-12-04T10:00:00Z") },
+  },
+  {
+    id: "t-answered",
+    snippet: { videoId: "vidLong", totalReplyCount: 1, topLevelComment: comment("c-old", "Viewer A", "UCviewerA", "Lindo vídeo", "2026-12-01T10:00:00Z") },
+    replies: { comments: [comment("r-owner", "Test Channel", "UC123", "Obrigado!", "2026-12-02T10:00:00Z")] },
+  },
+];
+const commentQueries: URLSearchParams[] = [];
+
 const REACH_CSV = [
   "date,channel_id,video_id,traffic_source_type,video_thumbnail_impressions,video_thumbnail_impressions_ctr",
   "20261020,UC123,vidLong,1,800,0.05",
@@ -103,12 +120,13 @@ describe("mcp-youtube", () => {
   let downloads: number;
   let refreshFails: boolean;
 
-  const connect = async (credentials = true) => {
+  const connect = async (credentials = true, apiKey = "api-key") => {
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     await createServer({
       home,
       clientId: credentials ? "client-id" : undefined,
       clientSecret: credentials ? "client-secret" : undefined,
+      apiKey,
       endpoints: { authUrl: `${base}/auth`, tokenUrl: `${base}/token` },
       apis: { data: `${base}/data`, analytics: `${base}/analytics`, reporting: `${base}/reporting` },
       openUrl: (url) => {
@@ -165,6 +183,12 @@ describe("mcp-youtube", () => {
           scope: "openid email https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/yt-analytics.readonly",
           id_token: ID_TOKEN,
         });
+      }
+      if (url.pathname === "/data/commentThreads") {
+        commentQueries.push(url.searchParams);
+        if (req.headers.authorization) return json(403, { error: { message: "insufficient scopes" } });
+        if (url.searchParams.get("key") !== "api-key") return json(400, { error: { message: "bad key" } });
+        return json(200, { items: COMMENT_THREADS });
       }
       if (req.headers.authorization !== "Bearer access-1") return json(401, { error: { message: "no auth" } });
       if (url.pathname === "/data/channels") return json(200, { items: [CHANNEL] });
@@ -275,6 +299,35 @@ describe("mcp-youtube", () => {
     // 30 s of 600 s = ratio 0.05 -> 0.6
     expect(report.data.retention.at_30s).toBe(0.6);
     expect(report.data.daily).toHaveLength(2);
+  });
+
+  it("lists comments, marks the owner's answers and filters what still needs a reply", async () => {
+    await connect();
+    await authorize();
+    const all = await call("comments", { profile: "my-channel" });
+    expect(all.isError).toBe(false);
+    expect(all.data.threads.map((t: { id: string }) => t.id)).toEqual(["c-new", "c-old"]);
+    expect(all.data.threads[1].answered_by_owner).toBe(true);
+    expect(all.data.threads[1].replies[0].by_owner).toBe(true);
+    expect(all.data.threads[0].answered_by_owner).toBe(false);
+    expect(all.data.unanswered).toBe(1);
+    expect(all.data.reply_in_studio).toContain("/channel/UC123/comments");
+    expect(commentQueries.at(-1)!.get("allThreadsRelatedToChannelId")).toBe("UC123");
+
+    const open = await call("comments", { profile: "my-channel", unanswered_only: true });
+    expect(open.data.threads.map((t: { id: string }) => t.id)).toEqual(["c-new"]);
+
+    const recent = await call("comments", { profile: "my-channel", video_id: "vidLong", since: "2026-12-03" });
+    expect(recent.data.threads.map((t: { id: string }) => t.id)).toEqual(["c-new"]);
+    expect(commentQueries.at(-1)!.get("videoId")).toBe("vidLong");
+  });
+
+  it("explains that comments need an API key instead of asking for a write scope", async () => {
+    await connect(true, "");
+    await authorize();
+    const res = await call("comments", { profile: "my-channel" });
+    expect(res.isError).toBe(true);
+    expect(res.data.error).toContain("YOUTUBE_API_KEY");
   });
 
   it("asks to authorize again when the refresh token was revoked", async () => {

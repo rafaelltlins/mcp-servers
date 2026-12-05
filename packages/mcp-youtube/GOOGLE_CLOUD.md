@@ -116,8 +116,25 @@ In a new session, ask the assistant to:
 
 1. `auth_start` with a profile name (e.g. `my-channel`). The browser opens: pick the account that owns the channel and, if it has several, the right channel. Get past the unverified-app warning.
 2. `channel_overview` to confirm it's the right channel.
-3. `reach_setup` **on the first day**: YouTube produces impressions and CTR only from then on, about 2 days late, and earlier days don't come.
+3. `reach_setup` **on the first day**: YouTube produces impressions and CTR only from then on, about 2 days late, and earlier days may not come (one channel got about 30 days back, but don't count on it).
 4. `snapshot` once a day into a folder of yours, to build the history.
+
+## Part 8 — API key for reading comments (optional)
+
+The `comments` tool needs an API key. The channel sign-in is read-only, and Google only lets a sign-in list comments with the scope that can also delete and moderate them. The key reads only what is public (published comments) and has no power over the channel.
+
+1. In the same project: **APIs & Services → Credentials → Create credentials → API key**.
+2. On the new key, **Edit key → API restrictions → Restrict key** and tick only **YouTube Data API v3**. Save.
+3. Add `YOUTUBE_API_KEY` to the server's `env`, next to the id and secret, at user level. In Claude Code, edit the `"youtube"` block in `~/.claude.json` (on Windows, `%USERPROFILE%\.claude.json`):
+
+   ```json
+   "env": { "YOUTUBE_CLIENT_ID": "<id>", "YOUTUBE_CLIENT_SECRET": "<secret>", "YOUTUBE_API_KEY": "<key>" }
+   ```
+
+   or remove and add it again: `claude mcp remove youtube --scope user`, then part 6's `claude mcp add` with an extra `--env YOUTUBE_API_KEY=<key>`.
+4. Open a **new** session. Each read costs 1 quota unit per 100 comments.
+
+Comments held for review in Studio are not returned this way.
 
 ## Common problems
 

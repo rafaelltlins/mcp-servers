@@ -74,6 +74,7 @@ Who should sign in: the account that owns the channel, or an owner or manager of
 | `channel_overview` | Channel id, handle, subscribers, views, video count | No |
 | `list_videos` | Uploads with date, privacy, duration and counters | No |
 | `video_details` | Title, description, tags and counters of up to 50 videos | No |
+| `comments` | Public comments of a video or the whole channel, with replies, and which ones the owner has not answered yet (held-for-review comments are not included) | No |
 | `video_report` | One video's analytics, traffic sources, retention curve (with 30 s and 60 s) and daily series | No |
 | `analytics_query` | Any Analytics API report not covered above | No |
 | `reach_setup` | Starts the daily impressions and CTR files (run once per channel, as early as possible) | Creates reporting jobs, nothing visible |

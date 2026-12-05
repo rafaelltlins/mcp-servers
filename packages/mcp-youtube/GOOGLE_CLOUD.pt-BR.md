@@ -116,8 +116,25 @@ Numa sessão nova, peça ao assistente para:
 
 1. `auth_start` com um nome de perfil (ex.: `meu-canal`). O navegador abre: escolha a conta dona do canal e, se ela tiver vários, o canal certo. Passe pelo aviso de app não verificado.
 2. `channel_overview` para confirmar que é o canal certo.
-3. `reach_setup` **logo no primeiro dia**: o YouTube só gera impressões e CTR a partir daí, com uns 2 dias de atraso, e os dias anteriores não vêm.
+3. `reach_setup` **logo no primeiro dia**: o YouTube só gera impressões e CTR a partir daí, com uns 2 dias de atraso, e os dias anteriores podem não vir (já vieram cerca de 30 dias para trás num canal, mas não conte com isso).
 4. `snapshot` uma vez por dia numa pasta sua, para montar o histórico.
+
+## Parte 8 — Chave de API para ler comentários (opcional)
+
+A ferramenta `comments` precisa de uma chave de API. O login do canal é só de leitura, e o Google só deixa um login listar comentários com a permissão que também apaga e modera comentários. A chave lê apenas o que é público (os comentários publicados), sem nenhum poder sobre o canal.
+
+1. No mesmo projeto: **APIs e serviços → Credenciais → Criar credenciais → Chave de API**.
+2. Na chave criada, **Editar chave → Restrições de API → Restringir chave** e marque só **YouTube Data API v3**. Salve.
+3. Acrescente `YOUTUBE_API_KEY` ao `env` do servidor, ao lado do id e do secret, no nível do usuário. No Claude Code, edite o bloco `"youtube"` em `~/.claude.json` (no Windows, `%USERPROFILE%\.claude.json`):
+
+   ```json
+   "env": { "YOUTUBE_CLIENT_ID": "<id>", "YOUTUBE_CLIENT_SECRET": "<secret>", "YOUTUBE_API_KEY": "<chave>" }
+   ```
+
+   ou remova e adicione de novo: `claude mcp remove youtube --scope user` e o `claude mcp add` da parte 6 com `--env YOUTUBE_API_KEY=<chave>` a mais.
+4. Abra uma sessão **nova**. Cada leitura custa 1 unidade da cota a cada 100 comentários.
+
+Comentários retidos para revisão no Studio não aparecem por esse caminho.
 
 ## Problemas comuns
 

@@ -117,6 +117,112 @@ export async function listVideos(client: YouTubeClient, uploadsPlaylist: string,
   return videoDetails(client, ids.slice(0, max));
 }
 
+// ---------------------------------------------------------------- comments (Data API)
+
+interface CommentResource {
+  id: string;
+  snippet?: {
+    videoId?: string;
+    textDisplay?: string;
+    authorDisplayName?: string;
+    authorChannelId?: { value?: string };
+    likeCount?: number;
+    publishedAt?: string;
+    updatedAt?: string;
+  };
+}
+
+interface CommentThreadResource {
+  id: string;
+  snippet?: { videoId?: string; totalReplyCount?: number; topLevelComment?: CommentResource };
+  replies?: { comments?: CommentResource[] };
+}
+
+export interface CommentSummary {
+  id: string;
+  author: string;
+  by_owner: boolean;
+  text: string;
+  likes?: number;
+  published_at?: string;
+  edited_at?: string;
+}
+
+export interface CommentThread extends CommentSummary {
+  video_id?: string;
+  reply_count: number;
+  /** Up to 5 replies, oldest first, as the API returns them with the thread. */
+  replies: CommentSummary[];
+  /** Newest of the comment and the returned replies. */
+  last_activity: string;
+  /** The owner wrote the comment or one of the returned replies. */
+  answered_by_owner: boolean;
+}
+
+/** At most this many threads are read per call (1 quota unit per 100). */
+const MAX_THREADS_SCANNED = 500;
+
+function toComment(c: CommentResource, ownerId: string): CommentSummary {
+  const s = c.snippet ?? {};
+  return {
+    id: c.id,
+    author: s.authorDisplayName ?? "",
+    by_owner: s.authorChannelId?.value === ownerId,
+    text: s.textDisplay ?? "",
+    likes: s.likeCount,
+    published_at: s.publishedAt,
+    ...(s.updatedAt && s.updatedAt !== s.publishedAt ? { edited_at: s.updatedAt } : {}),
+  };
+}
+
+/**
+ * Public comment threads of one video or of every video of the channel, newest activity first. Comments held for
+ * review are not returned (reading them needs a write scope). With `since`, keeps only threads with a comment or
+ * reply at or after it.
+ */
+export async function commentThreads(
+  client: YouTubeClient,
+  ownerId: string,
+  apiKey: string,
+  opts: { videoId?: string; since?: string; max: number },
+): Promise<CommentThread[]> {
+  const out: CommentThread[] = [];
+  let scanned = 0;
+  let pageToken: string | undefined;
+  do {
+    const query = {
+      part: "snippet,replies",
+      ...(opts.videoId ? { videoId: opts.videoId } : { allThreadsRelatedToChannelId: ownerId }),
+      order: "time",
+      textFormat: "plainText",
+      maxResults: 100,
+      pageToken,
+    };
+    const res = await client.publicData<{ items?: CommentThreadResource[]; nextPageToken?: string }>("/commentThreads", query, apiKey);
+    for (const t of res.items ?? []) {
+      scanned++;
+      const top = t.snippet?.topLevelComment;
+      if (!top) continue;
+      const head = toComment(top, ownerId);
+      const replies = (t.replies?.comments ?? [])
+        .map((r) => toComment(r, ownerId))
+        .sort((a, b) => (a.published_at ?? "").localeCompare(b.published_at ?? ""));
+      const last_activity = [head.published_at, ...replies.map((r) => r.published_at)].filter((d): d is string => !!d).sort().at(-1) ?? "";
+      if (opts.since && last_activity < opts.since) continue;
+      out.push({
+        ...head,
+        video_id: t.snippet?.videoId ?? top.snippet?.videoId,
+        reply_count: t.snippet?.totalReplyCount ?? replies.length,
+        replies,
+        last_activity,
+        answered_by_owner: head.by_owner || replies.some((r) => r.by_owner),
+      });
+    }
+    pageToken = res.nextPageToken;
+  } while (pageToken && scanned < MAX_THREADS_SCANNED && (opts.since || out.length < opts.max));
+  return out.sort((a, b) => b.last_activity.localeCompare(a.last_activity)).slice(0, opts.max);
+}
+
 // ---------------------------------------------------------------- Analytics API
 
 export const VIDEO_METRICS = [

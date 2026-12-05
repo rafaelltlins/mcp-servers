@@ -23,6 +23,7 @@ const server = createServer({
   home: defaultHome(),
   clientId: process.env.YOUTUBE_CLIENT_ID,
   clientSecret: process.env.YOUTUBE_CLIENT_SECRET,
+  apiKey: process.env.YOUTUBE_API_KEY || undefined,
   openUrl,
 });
 

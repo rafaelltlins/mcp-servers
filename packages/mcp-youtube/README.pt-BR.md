@@ -74,6 +74,7 @@ Quem deve fazer o login: a conta dona do canal, ou um proprietário ou gerente d
 | `channel_overview` | Id, @handle, inscritos, visualizações e número de vídeos do canal | Não |
 | `list_videos` | Uploads com data, visibilidade, duração e contadores | Não |
 | `video_details` | Título, descrição, tags e contadores de até 50 vídeos | Não |
+| `comments` | Comentários públicos de um vídeo ou do canal inteiro, com as respostas, e quais o dono ainda não respondeu (comentários retidos para revisão não entram) | Não |
 | `video_report` | Analytics de um vídeo, origens de tráfego, curva de retenção (com 30 s e 60 s) e série diária | Não |
 | `analytics_query` | Qualquer relatório da API de Analytics que as outras não cubram | Não |
 | `reach_setup` | Liga os arquivos diários de impressões e CTR (uma vez por canal, o quanto antes) | Cria tarefas de relatório, nada visível |

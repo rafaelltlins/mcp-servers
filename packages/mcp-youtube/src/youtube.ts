@@ -39,19 +39,7 @@ export class YouTubeClient {
       this.oauth.forget(this.profile.profile);
       return this.request<T>(url, init, false);
     }
-    if (!response.ok) {
-      const body = (await response.json().catch(() => ({}))) as { error?: { message?: string; errors?: { reason?: string }[] } };
-      const reason = body.error?.errors?.[0]?.reason;
-      const hint =
-        reason === "quotaExceeded"
-          ? " The daily quota of this Google Cloud project is used up; it resets at midnight Pacific time."
-          : response.status === 403
-            ? " Check that the API is enabled in the Google Cloud project and that this account owns or manages the channel."
-            : "";
-      throw new ApiError(`YouTube API ${response.status}${reason ? ` (${reason})` : ""}: ${body.error?.message ?? response.statusText}.${hint}`, response.status);
-    }
-    const type = response.headers.get("content-type") ?? "";
-    return (type.includes("json") ? await response.json() : await response.text()) as T;
+    return parseResponse<T>(response);
   }
 
   private url(base: string, path: string, query: Query = {}): string {
@@ -66,6 +54,14 @@ export class YouTubeClient {
     return this.request<T>(this.url(this.apis.data, path, query));
   }
 
+  /**
+   * Public Data API resources read with an API key instead of the owner's token. Comments need this: Google only lets
+   * OAuth list them with a scope that can also manage them, and this server stays read-only.
+   */
+  async publicData<T>(path: string, query: Query, apiKey: string): Promise<T> {
+    return parseResponse<T>(await fetch(this.url(this.apis.data, path, { ...query, key: apiKey })));
+  }
+
   analytics<T>(query: Query): Promise<T> {
     return this.request<T>(this.url(this.apis.analytics, "/reports", { ids: "channel==MINE", ...query }));
   }
@@ -78,6 +74,22 @@ export class YouTubeClient {
   download(url: string): Promise<string> {
     return this.request<string>(url);
   }
+}
+
+async function parseResponse<T>(response: Response): Promise<T> {
+  if (!response.ok) {
+    const body = (await response.json().catch(() => ({}))) as { error?: { message?: string; errors?: { reason?: string }[] } };
+    const reason = body.error?.errors?.[0]?.reason;
+    const hint =
+      reason === "quotaExceeded"
+        ? " The daily quota of this Google Cloud project is used up; it resets at midnight Pacific time."
+        : response.status === 403
+          ? " Check that the API is enabled in the Google Cloud project and that this account owns or manages the channel."
+          : "";
+    throw new ApiError(`YouTube API ${response.status}${reason ? ` (${reason})` : ""}: ${body.error?.message ?? response.statusText}.${hint}`, response.status);
+  }
+  const type = response.headers.get("content-type") ?? "";
+  return (type.includes("json") ? await response.json() : await response.text()) as T;
 }
 
 // ---------------------------------------------------------------- shapes and helpers
