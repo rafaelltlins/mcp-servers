@@ -11,7 +11,7 @@ When you authorize a profile, you allow it to read, through Google's official AP
 - your channel's public data and your videos' data (titles, descriptions, durations, counters);
 - your channel's YouTube Analytics and reach reports (views, watch time, retention, traffic sources, impressions, click-through rate).
 
-It cannot change anything on your channel.
+With that authorization it cannot change anything on your channel. Only if you authorize a profile with edit access (`youtube.force-ssl`) can the edit tools change, when you ask them to, a video's title, description, tags, category and languages, its caption tracks and your playlists. It never uploads or deletes videos.
 
 ## Where the data goes
 

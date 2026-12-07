@@ -136,6 +136,15 @@ A ferramenta `comments` precisa de uma chave de API. O login do canal é só de 
 
 Comentários retidos para revisão no Studio não aparecem por esse caminho.
 
+## Parte 9 — Acesso de edição (opcional)
+
+Só se você quiser as ferramentas de edição (`video_update`, `caption_upload`, `playlist_save`, `playlist_add`, `captions_list`, `caption_download`):
+
+1. **Tela de consentimento OAuth → Acesso a dados → Adicionar ou remover escopos**, marque `https://www.googleapis.com/auth/youtube.force-ssl` (use o filtro), **Atualizar** e **Salvar**. Ele aparece como "confidencial"; o app continua publicado e não verificado, com o mesmo aviso no login.
+2. Peça ao assistente o `auth_start` com o mesmo perfil e `access: "edit"`. Na página do Google, deixe todas as caixas marcadas. O `auth_status` deve mostrar `access: "edit"`.
+
+Perfis autorizados antes continuam funcionando só com leitura. Enviar vídeos não está coberto: o Google deixa privado todo vídeo enviado por um projeto não verificado até passar por uma auditoria.
+
 ## Problemas comuns
 
 | Sintoma | Causa e solução |
@@ -148,6 +157,7 @@ Comentários retidos para revisão no Studio não aparecem por esse caminho.
 | `Invalid environment variable format: youtube` | Nome do servidor depois das opções `--env`: coloque logo depois de `add` |
 | Erro 403 "API not enabled" | Falta ativar uma das três APIs (parte 2) |
 | Erro 403 no Analytics com a Data API funcionando | A conta do login não é dona do canal nem gerente da conta de marca |
+| "authorized_read_only" depois de `access: "edit"` | A tela de consentimento não tem o `youtube.force-ssl`, ou a caixa dele foi desmarcada no login (parte 9) |
 | `quotaExceeded` | Cota diária esgotada (10.000 unidades na Data API); volta no dia seguinte, horário do Pacífico |
 
 ## Segurança

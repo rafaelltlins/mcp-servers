@@ -14,7 +14,7 @@ Um servidor MCP que permite a assistentes de IA ler seus canais do YouTube pelas
 | YouTube Analytics API v2 | Analytics de dono: visualizações, tempo assistido, duração e porcentagem média vista, curva de retenção, origens de tráfego, inscritos, Shorts x vídeos longos |
 | YouTube Reporting API | Arquivos diários de alcance: impressões e taxa de cliques das miniaturas |
 
-Esta versão é **somente leitura**: pede ao Google só permissões de leitura e não consegue mudar nada visível num canal.
+Por padrão um perfil é **somente leitura**: recebe só permissões de leitura e não consegue mudar nada visível num canal. Um perfil autorizado com `access: "edit"` recebe também uma permissão de edição, usada só pelas ferramentas de edição: dados de um vídeo (título, descrição, tags, categoria, idiomas), arquivos de legenda e playlists. Enviar ou apagar vídeos não faz parte deste servidor.
 
 ## Requisitos
 
@@ -80,8 +80,17 @@ Quem deve fazer o login: a conta dona do canal, ou um proprietário ou gerente d
 | `reach_setup` | Liga os arquivos diários de impressões e CTR (uma vez por canal, o quanto antes) | Cria tarefas de relatório, nada visível |
 | `reach_metrics` | Impressões e CTR por vídeo a partir desses arquivos | Guarda os arquivos em cache |
 | `snapshot` | Salva um JSON com tudo isso para o canal inteiro | Grava um arquivo |
+| `playlists` | As playlists do canal, ou os vídeos de uma, em ordem | Não |
+| `video_update` | Título, descrição, tags, categoria ou idiomas de um vídeo (o que não for passado fica como está) | **Sim** (edição) |
+| `captions_list` | As faixas de legenda de um vídeo | Não (pede acesso de edição) |
+| `caption_download` | Salva uma faixa de legenda (inclusive a automática do YouTube) num arquivo | Não (pede acesso de edição) |
+| `caption_upload` | Envia um .srt/.vtt como faixa de legenda; só substitui a faixa do dono quando pedido | **Sim** (edição) |
+| `playlist_save` | Cria uma playlist, ou muda título, descrição e visibilidade de uma | **Sim** (edição) |
+| `playlist_add` | Acrescenta vídeos a uma playlist, em ordem, pulando os que já estão nela | **Sim** (edição) |
 
-Todas são gratuitas; só usam a cota diária da API do seu projeto (10.000 unidades na Data API).
+Toda ferramenta de edição aceita `dry_run: true`, que mostra o que mudaria sem enviar nada.
+
+Todas são gratuitas; só usam a cota diária da API do seu projeto (10.000 unidades na Data API). Enviar uma legenda custa 400 unidades; as outras mudanças, 50.
 
 ## Bom saber
 

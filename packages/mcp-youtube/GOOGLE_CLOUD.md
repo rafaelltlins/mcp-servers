@@ -136,6 +136,15 @@ The `comments` tool needs an API key. The channel sign-in is read-only, and Goog
 
 Comments held for review in Studio are not returned this way.
 
+## Part 9 — Edit access (optional)
+
+Only if you want the edit tools (`video_update`, `caption_upload`, `playlist_save`, `playlist_add`, `captions_list`, `caption_download`):
+
+1. **OAuth consent screen → Data access → Add or remove scopes**, tick `https://www.googleapis.com/auth/youtube.force-ssl` (use the filter), **Update** and **Save**. It is listed as "sensitive"; the app stays published and unverified, with the same warning at sign-in.
+2. Ask the assistant for `auth_start` with the same profile and `access: "edit"`. On Google's page keep every box checked. `auth_status` should show `access: "edit"`.
+
+Profiles authorized before keep working read-only. Uploading videos is not covered: Google keeps videos uploaded through an unverified project private until an audit passes.
+
 ## Common problems
 
 | Symptom | Cause and fix |
@@ -148,6 +157,7 @@ Comments held for review in Studio are not returned this way.
 | `Invalid environment variable format: youtube` | Server name after the `--env` options: put it right after `add` |
 | 403 "API not enabled" | One of the three APIs isn't enabled (part 2) |
 | 403 on Analytics while the Data API works | The signed-in account doesn't own the channel or manage its brand account |
+| "authorized read-only" after `access: "edit"` | The consent screen does not list `youtube.force-ssl`, or its box was unchecked at sign-in (part 9) |
 | `quotaExceeded` | Daily quota used up (10,000 units on the Data API); resets the next day, Pacific time |
 
 ## Security

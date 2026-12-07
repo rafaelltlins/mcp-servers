@@ -13,7 +13,8 @@ export interface StoredProfile {
   profile: string;
   refresh_token: string;
   scopes: string[];
-  access: "read";
+  /** "edit" when the user also granted the edit scope (auth_start with access "edit"). */
+  access: "read" | "edit";
   account_email?: string;
   channel?: ChannelRef;
   authorized_at: string;

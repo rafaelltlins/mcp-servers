@@ -5,12 +5,15 @@ export interface ApiEndpoints {
   data: string;
   analytics: string;
   reporting: string;
+  /** Media uploads (captions). Defaults to Google's upload endpoint. */
+  upload?: string;
 }
 
 export const GOOGLE_APIS: ApiEndpoints = {
   data: "https://www.googleapis.com/youtube/v3",
   analytics: "https://youtubeanalytics.googleapis.com/v2",
   reporting: "https://youtubereporting.googleapis.com/v1",
+  upload: "https://www.googleapis.com/upload/youtube/v3",
 };
 
 export class ApiError extends Error {
@@ -62,6 +65,32 @@ export class YouTubeClient {
     return parseResponse<T>(await fetch(this.url(this.apis.data, path, { ...query, key: apiKey })));
   }
 
+  /** A Data API change (POST, PUT or DELETE) with a JSON body. Needs a profile authorized for edit. */
+  write<T>(method: "POST" | "PUT" | "DELETE", path: string, query: Query, body?: unknown): Promise<T> {
+    return this.request<T>(this.url(this.apis.data, path, query), {
+      method,
+      ...(body === undefined ? {} : { headers: { "Content-Type": "application/json; charset=UTF-8" }, body: JSON.stringify(body) }),
+    });
+  }
+
+  /** A multipart upload: JSON metadata plus a file (captions). */
+  upload<T>(method: "POST" | "PUT", path: string, query: Query, metadata: unknown, media: Buffer, mediaType = "application/octet-stream"): Promise<T> {
+    const boundary = `mcp-youtube-${Date.now().toString(36)}`;
+    const body = Buffer.concat([
+      Buffer.from(
+        `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n` +
+          `--${boundary}\r\nContent-Type: ${mediaType}\r\n\r\n`,
+      ),
+      media,
+      Buffer.from(`\r\n--${boundary}--`),
+    ]);
+    return this.request<T>(this.url(this.apis.upload ?? GOOGLE_APIS.upload!, path, { ...query, uploadType: "multipart" }), {
+      method,
+      headers: { "Content-Type": `multipart/related; boundary=${boundary}` },
+      body,
+    });
+  }
+
   analytics<T>(query: Query): Promise<T> {
     return this.request<T>(this.url(this.apis.analytics, "/reports", { ids: "channel==MINE", ...query }));
   }
@@ -88,6 +117,7 @@ async function parseResponse<T>(response: Response): Promise<T> {
           : "";
     throw new ApiError(`YouTube API ${response.status}${reason ? ` (${reason})` : ""}: ${body.error?.message ?? response.statusText}.${hint}`, response.status);
   }
+  if (response.status === 204) return undefined as T;
   const type = response.headers.get("content-type") ?? "";
   return (type.includes("json") ? await response.json() : await response.text()) as T;
 }

@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer as createHttpServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -21,7 +21,7 @@ const CHANNEL = {
 const VIDEOS: Record<string, unknown> = {
   vidLong: {
     id: "vidLong",
-    snippet: { title: "Long video", publishedAt: "2026-10-01T00:00:00Z", tags: ["a"] },
+    snippet: { title: "Long video", publishedAt: "2026-10-01T00:00:00Z", tags: ["a"], categoryId: "22", description: "Desc" },
     contentDetails: { duration: "PT10M" },
     statistics: { viewCount: "900", likeCount: "40", commentCount: "5" },
     status: { privacyStatus: "public" },
@@ -101,6 +101,7 @@ const COMMENT_THREADS = [
   },
 ];
 const commentQueries: URLSearchParams[] = [];
+const FORCE_SSL = "https://www.googleapis.com/auth/youtube.force-ssl";
 
 const REACH_CSV = [
   "date,channel_id,video_id,traffic_source_type,video_thumbnail_impressions,video_thumbnail_impressions_ctr",
@@ -119,6 +120,10 @@ describe("mcp-youtube", () => {
   let createdJobs: string[];
   let downloads: number;
   let refreshFails: boolean;
+  let writes: { method: string; path: string; query: URLSearchParams; body: string }[];
+  let captions: { id: string; snippet: Record<string, unknown> }[];
+  let playlists: { id: string; snippet: Record<string, unknown>; status: Record<string, unknown> }[];
+  let playlistItems: Record<string, string[]>;
 
   const connect = async (credentials = true, apiKey = "api-key") => {
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -128,7 +133,7 @@ describe("mcp-youtube", () => {
       clientSecret: credentials ? "client-secret" : undefined,
       apiKey,
       endpoints: { authUrl: `${base}/auth`, tokenUrl: `${base}/token` },
-      apis: { data: `${base}/data`, analytics: `${base}/analytics`, reporting: `${base}/reporting` },
+      apis: { data: `${base}/data`, analytics: `${base}/analytics`, reporting: `${base}/reporting`, upload: `${base}/upload` },
       openUrl: (url) => {
         opened.push(url);
       },
@@ -143,13 +148,14 @@ describe("mcp-youtube", () => {
   };
 
   /** Runs auth_start and plays the browser: follows the redirect back with a code. */
-  const authorize = async (profile = "my-channel") => {
+  const authorize = async (profile = "my-channel", access?: "read" | "edit", grantEdit = true) => {
     const before = opened.length;
-    const pending = call("auth_start", { profile, wait_seconds: 5 });
+    const pending = call("auth_start", { profile, wait_seconds: 5, ...(access ? { access } : {}) });
     while (opened.length === before) await new Promise((r) => setTimeout(r, 5));
     const consent = new URL(opened.at(-1)!);
     const back = new URL(consent.searchParams.get("redirect_uri")!);
-    back.searchParams.set("code", "auth-code");
+    const askedEdit = consent.searchParams.get("scope")!.split(" ").includes(FORCE_SSL);
+    back.searchParams.set("code", askedEdit && grantEdit ? "auth-code-edit" : "auth-code");
     back.searchParams.set("state", consent.searchParams.get("state")!);
     const page = await fetch(back);
     expect(page.status).toBe(200);
@@ -162,6 +168,10 @@ describe("mcp-youtube", () => {
     createdJobs = [];
     downloads = 0;
     refreshFails = false;
+    writes = [];
+    captions = [{ id: "asr-1", snippet: { language: "pt", name: "", trackKind: "asr" } }];
+    playlists = [];
+    playlistItems = {};
     home = await mkdtemp(join(tmpdir(), "mcp-youtube-"));
     google = createHttpServer(async (req, res) => {
       const chunks: Buffer[] = [];
@@ -180,7 +190,9 @@ describe("mcp-youtube", () => {
           access_token: "access-1",
           expires_in: 3600,
           refresh_token: form.get("grant_type") === "authorization_code" ? "refresh-1" : undefined,
-          scope: "openid email https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/yt-analytics.readonly",
+          scope:
+            "openid email https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/yt-analytics.readonly" +
+            (form.get("code") === "auth-code-edit" ? ` ${FORCE_SSL}` : ""),
           id_token: ID_TOKEN,
         });
       }
@@ -192,6 +204,51 @@ describe("mcp-youtube", () => {
       }
       if (req.headers.authorization !== "Bearer access-1") return json(401, { error: { message: "no auth" } });
       if (url.pathname === "/data/channels") return json(200, { items: [CHANNEL] });
+      if (req.method !== "GET") writes.push({ method: req.method!, path: url.pathname, query: url.searchParams, body });
+      if (url.pathname === "/data/videos" && req.method === "PUT") return json(200, JSON.parse(body));
+      if (url.pathname === "/data/captions" && req.method === "DELETE") {
+        captions = captions.filter((c) => c.id !== url.searchParams.get("id"));
+        res.writeHead(204);
+        return res.end();
+      }
+      if (url.pathname === "/data/captions") return json(200, { items: captions });
+      if (url.pathname === "/data/captions/asr-1") {
+        res.writeHead(200, { "Content-Type": "text/plain" });
+        return res.end(`1
+00:00:00,000 --> 00:00:01,000
+auto ${url.searchParams.get("tfmt")}
+`);
+      }
+      if (url.pathname === "/upload/captions" && req.method === "POST") {
+        if (url.searchParams.get("uploadType") !== "multipart") return json(400, { error: { message: "not multipart" } });
+        const meta = JSON.parse(body.split("\r\n\r\n")[1]!.split("\r\n")[0]!);
+        const created = { id: `cap-${captions.length + 1}`, snippet: { ...meta.snippet, trackKind: "standard" } };
+        captions.push(created);
+        return json(200, created);
+      }
+      if (url.pathname === "/data/playlists" && req.method === "POST") {
+        const created = { id: `PL${playlists.length + 1}`, ...JSON.parse(body) };
+        playlists.push(created);
+        return json(200, created);
+      }
+      if (url.pathname === "/data/playlists" && req.method === "PUT") {
+        const changed = JSON.parse(body);
+        playlists = playlists.map((p) => (p.id === changed.id ? changed : p));
+        return json(200, changed);
+      }
+      if (url.pathname === "/data/playlists") {
+        return json(200, { items: playlists.map((p) => ({ ...p, contentDetails: { itemCount: (playlistItems[p.id] ?? []).length } })) });
+      }
+      if (url.pathname === "/data/playlistItems" && req.method === "POST") {
+        const { snippet } = JSON.parse(body);
+        const list = (playlistItems[snippet.playlistId] ??= []);
+        list.splice(snippet.position ?? list.length, 0, snippet.resourceId.videoId);
+        return json(200, { id: `item-${list.length}` });
+      }
+      if (url.pathname === "/data/playlistItems" && url.searchParams.get("playlistId") !== "UU123") {
+        const ids = playlistItems[url.searchParams.get("playlistId")!] ?? [];
+        return json(200, { items: ids.map((videoId, position) => ({ id: `item-${position}`, snippet: { position, resourceId: { videoId } } })) });
+      }
       if (url.pathname === "/data/playlistItems") {
         return json(200, { items: [{ contentDetails: { videoId: "vidLong" } }, { contentDetails: { videoId: "vidShort" } }] });
       }
@@ -359,6 +416,117 @@ describe("mcp-youtube", () => {
     expect(long.ctr).toBe(0.06); // (800*0.05 + 200*0.10) / 1000
     await call("reach_metrics", { profile: "my-channel" });
     expect(downloads).toBe(1); // cached after the first download
+  });
+
+
+  it("refuses edit tools on a read-only profile and asks for access 'edit'", async () => {
+    await connect();
+    await authorize();
+    const res = await call("video_update", { profile: "my-channel", video_id: "vidLong", category_id: "27" });
+    expect(res.isError).toBe(true);
+    expect(res.data.error).toContain("access 'edit'");
+    expect(writes).toEqual([]);
+  });
+
+  it("asks for the edit scope only with access 'edit' and reports when Google did not grant it", async () => {
+    await connect();
+    const denied = await authorize("my-channel", "edit", false);
+    expect(new URL(opened[0]!).searchParams.get("scope")!.split(" ")).toContain(FORCE_SSL);
+    expect(denied.isError).toBe(true);
+    expect(denied.data.status).toBe("authorized_read_only");
+
+    const granted = await authorize("my-channel", "edit");
+    expect(granted.data.profile.access).toBe("edit");
+    expect(granted.data.profile.scopes).toContain(FORCE_SSL);
+  });
+
+  it("updates only the given video fields and keeps the rest", async () => {
+    await connect();
+    await authorize("my-channel", "edit");
+    const dry = await call("video_update", { profile: "my-channel", video_id: "vidLong", category_id: "27", dry_run: true });
+    expect(dry.data.status).toBe("dry_run");
+    expect(dry.data.changes).toEqual([{ field: "categoryId", before: "22", after: "27" }]);
+    expect(writes).toEqual([]);
+
+    const res = await call("video_update", {
+      profile: "my-channel",
+      video_id: "vidLong",
+      category_id: "27",
+      default_language: "pt-BR",
+      default_audio_language: "pt-BR",
+    });
+    expect(res.data.status).toBe("updated");
+    const sent = JSON.parse(writes[0]!.body);
+    expect(writes[0]!.query.get("part")).toBe("snippet");
+    expect(sent.snippet).toEqual({
+      title: "Long video",
+      description: "Desc",
+      tags: ["a"],
+      categoryId: "27",
+      defaultLanguage: "pt-BR",
+      defaultAudioLanguage: "pt-BR",
+    });
+
+    const same = await call("video_update", { profile: "my-channel", video_id: "vidLong", category_id: "22" });
+    expect(same.data.status).toBe("unchanged");
+  });
+
+  it("uploads a caption file, refuses a duplicate and replaces it on request", async () => {
+    await connect();
+    await authorize("my-channel", "edit");
+    const srt = join(home, "cc.srt");
+    await writeFile(srt, "1\n00:00:00,000 --> 00:00:02,000\nOlá\n\n2\n00:00:02,000 --> 00:00:04,000\nMundo\n", "utf8");
+
+    const first = await call("caption_upload", { profile: "my-channel", video_id: "vidLong", file: srt, language: "pt-BR" });
+    expect(first.data.status).toBe("uploaded");
+    expect(first.data.cues).toBe(2);
+    const upload = writes.find((w) => w.path === "/upload/captions")!;
+    expect(upload.body).toContain("00:00:02,000 --> 00:00:04,000");
+    expect(upload.body).toContain('"isDraft":false');
+
+    const again = await call("caption_upload", { profile: "my-channel", video_id: "vidLong", file: srt, language: "pt-BR" });
+    expect(again.isError).toBe(true);
+    expect(again.data.error).toContain("replace: true");
+
+    const replaced = await call("caption_upload", { profile: "my-channel", video_id: "vidLong", file: srt, language: "pt-BR", replace: true });
+    expect(replaced.data.status).toBe("replaced");
+    const list = await call("captions_list", { profile: "my-channel", video_id: "vidLong" });
+    expect(list.data.tracks.map((t: { kind: string }) => t.kind).sort()).toEqual(["asr", "standard"]);
+
+    const saved = await call("caption_download", { profile: "my-channel", caption_id: "asr-1", output: join(home, "out", "asr.srt") });
+    expect(saved.data.cues).toBe(1);
+    expect(await readFile(join(home, "out", "asr.srt"), "utf8")).toContain("auto srt");
+
+    const notCaption = join(home, "x.srt");
+    await writeFile(notCaption, "hello", "utf8");
+    const bad = await call("caption_upload", { profile: "my-channel", video_id: "vidLong", file: notCaption, language: "pt-BR" });
+    expect(bad.data.error).toContain("does not look like");
+  });
+
+  it("creates a playlist once and adds videos in order, skipping the ones already there", async () => {
+    await connect();
+    await authorize("my-channel", "edit");
+    const created = await call("playlist_save", { profile: "my-channel", title: "Série", description: "Tudo", default_language: "pt-BR" });
+    expect(created.data.status).toBe("created");
+    const id = created.data.playlist.id;
+    expect(created.data.playlist.privacy).toBe("public");
+
+    const dup = await call("playlist_save", { profile: "my-channel", title: "série" });
+    expect(dup.isError).toBe(true);
+
+    await call("playlist_add", { profile: "my-channel", playlist_id: id, video_ids: ["vidLong"] });
+    const add = await call("playlist_add", { profile: "my-channel", playlist_id: id, video_ids: ["vidShort", "vidLong", "v3"] });
+    expect(add.data.added).toEqual(["vidShort", "v3"]);
+    expect(add.data.already_there).toEqual(["vidLong"]);
+    await call("playlist_add", { profile: "my-channel", playlist_id: id, video_ids: ["v0"], position: 0 });
+
+    const items = await call("playlists", { profile: "my-channel", playlist_id: id });
+    expect(items.data.videos.map((v: { video_id: string }) => v.video_id)).toEqual(["v0", "vidLong", "vidShort", "v3"]);
+    const all = await call("playlists", { profile: "my-channel" });
+    expect(all.data.playlists[0].items).toBe(4);
+
+    const renamed = await call("playlist_save", { profile: "my-channel", playlist_id: id, title: "Série nova" });
+    expect(renamed.data.status).toBe("updated");
   });
 
   it("writes a snapshot file and returns only its path", async () => {

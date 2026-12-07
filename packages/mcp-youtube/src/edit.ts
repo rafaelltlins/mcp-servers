@@ -1,0 +1,234 @@
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute } from "node:path";
+
+import type { YouTubeClient } from "./youtube.js";
+
+/**
+ * Changes to the channel: a video's details, captions and playlists. Every function takes `dryRun`: it then reads
+ * what is there and answers with what would change, sending nothing.
+ */
+
+// ---------------------------------------------------------------- video details
+
+interface VideoSnippet {
+  title?: string;
+  description?: string;
+  tags?: string[];
+  categoryId?: string;
+  defaultLanguage?: string;
+  defaultAudioLanguage?: string;
+}
+
+/** The snippet fields videos.update keeps; anything left out of the request would be cleared, so all are sent back. */
+const SNIPPET_FIELDS = ["title", "description", "tags", "categoryId", "defaultLanguage", "defaultAudioLanguage"] as const;
+
+export type VideoChanges = Partial<Pick<VideoSnippet, (typeof SNIPPET_FIELDS)[number]>>;
+
+export interface FieldChange {
+  field: string;
+  before: unknown;
+  after: unknown;
+}
+
+export async function updateVideo(yt: YouTubeClient, videoId: string, changes: VideoChanges, dryRun: boolean) {
+  const res = await yt.data<{ items?: { id: string; snippet?: VideoSnippet }[] }>("/videos", { part: "snippet", id: videoId });
+  const current = res.items?.[0]?.snippet;
+  if (!current) throw new Error(`Video ${videoId} not found, or this account cannot see it.`);
+
+  const snippet: VideoSnippet = {};
+  for (const field of SNIPPET_FIELDS) {
+    const value = changes[field] ?? current[field];
+    if (value !== undefined) (snippet as Record<string, unknown>)[field] = value;
+  }
+  const changed: FieldChange[] = SNIPPET_FIELDS.filter((f) => changes[f] !== undefined && JSON.stringify(changes[f]) !== JSON.stringify(current[f])).map(
+    (f) => ({ field: f, before: current[f] ?? null, after: changes[f] }),
+  );
+  if (snippet.title === undefined || snippet.categoryId === undefined) throw new Error("YouTube needs a title and a category to update a video.");
+  if (!changed.length) return { video_id: videoId, status: "unchanged" as const, changes: [] };
+  if (dryRun) return { video_id: videoId, status: "dry_run" as const, changes: changed };
+  await yt.write("PUT", "/videos", { part: "snippet" }, { id: videoId, snippet });
+  return { video_id: videoId, status: "updated" as const, changes: changed };
+}
+
+// ---------------------------------------------------------------- captions
+
+interface CaptionResource {
+  id: string;
+  snippet?: { videoId?: string; language?: string; name?: string; trackKind?: string; isDraft?: boolean; lastUpdated?: string };
+}
+
+export interface CaptionTrack {
+  id: string;
+  language?: string;
+  name?: string;
+  /** standard = sent by the owner; asr = YouTube's automatic transcription; forced = forced captions. */
+  kind?: string;
+  draft?: boolean;
+  last_updated?: string;
+}
+
+export async function listCaptions(yt: YouTubeClient, videoId: string): Promise<CaptionTrack[]> {
+  const res = await yt.data<{ items?: CaptionResource[] }>("/captions", { part: "snippet", videoId });
+  return (res.items ?? []).map((c) => ({
+    id: c.id,
+    language: c.snippet?.language,
+    name: c.snippet?.name,
+    kind: c.snippet?.trackKind?.toLowerCase(),
+    draft: c.snippet?.isDraft,
+    last_updated: c.snippet?.lastUpdated,
+  }));
+}
+
+const CAPTION_START = /^(WEBVTT|﻿?WEBVTT|﻿?\d+\s*\r?\n\d{2}:\d{2}:\d{2}[,.]\d{3}\s*-->)/;
+
+export async function uploadCaption(
+  yt: YouTubeClient,
+  opts: { videoId: string; file: string; language: string; name: string; replace: boolean; dryRun: boolean },
+) {
+  if (!isAbsolute(opts.file)) throw new Error("file must be an absolute path to an .srt or .vtt file.");
+  const media = await readFile(opts.file);
+  const text = media.toString("utf8").trimStart();
+  if (!CAPTION_START.test(text)) throw new Error(`${opts.file} does not look like an SRT or WebVTT file.`);
+  const cues = (text.match(/-->/g) ?? []).length;
+
+  const existing = (await listCaptions(yt, opts.videoId)).filter((t) => t.kind === "standard" && t.language === opts.language && (t.name ?? "") === opts.name);
+  if (existing.length && !opts.replace) {
+    throw new Error(
+      `The video already has a caption track in '${opts.language}'${opts.name ? ` named '${opts.name}'` : ""} (${existing.map((t) => t.id).join(", ")}). Pass replace: true to put this file in its place.`,
+    );
+  }
+  const plan = { video_id: opts.videoId, language: opts.language, name: opts.name, cues, replaces: existing.map((t) => t.id) };
+  if (opts.dryRun) return { status: "dry_run" as const, ...plan };
+  for (const track of existing) await yt.write("DELETE", "/captions", { id: track.id });
+  const created = await yt.upload<CaptionResource>(
+    "POST",
+    "/captions",
+    { part: "snippet" },
+    { snippet: { videoId: opts.videoId, language: opts.language, name: opts.name, isDraft: false } },
+    media,
+  );
+  return { status: existing.length ? ("replaced" as const) : ("uploaded" as const), caption_id: created?.id, ...plan };
+}
+
+/** Saves one caption track (the owner's or YouTube's automatic one) of the channel's video to a file. */
+export async function downloadCaption(yt: YouTubeClient, opts: { captionId: string; format: "srt" | "vtt" | "sbv"; output: string }) {
+  if (!isAbsolute(opts.output)) throw new Error("output must be an absolute file path.");
+  const text = await yt.data<string>(`/captions/${encodeURIComponent(opts.captionId)}`, { tfmt: opts.format });
+  await mkdir(dirname(opts.output), { recursive: true });
+  await writeFile(opts.output, text, "utf8");
+  return { caption_id: opts.captionId, file: opts.output, cues: (text.match(/-->/g) ?? []).length };
+}
+
+// ---------------------------------------------------------------- playlists
+
+interface PlaylistResource {
+  id: string;
+  snippet?: { title?: string; description?: string; defaultLanguage?: string; publishedAt?: string };
+  status?: { privacyStatus?: string };
+  contentDetails?: { itemCount?: number };
+}
+
+export interface PlaylistSummary {
+  id: string;
+  title: string;
+  description?: string;
+  privacy?: string;
+  items?: number;
+  default_language?: string;
+}
+
+const toPlaylist = (p: PlaylistResource): PlaylistSummary => ({
+  id: p.id,
+  title: p.snippet?.title ?? "",
+  description: p.snippet?.description || undefined,
+  privacy: p.status?.privacyStatus,
+  items: p.contentDetails?.itemCount,
+  default_language: p.snippet?.defaultLanguage,
+});
+
+export async function myPlaylists(yt: YouTubeClient): Promise<PlaylistSummary[]> {
+  const out: PlaylistSummary[] = [];
+  let pageToken: string | undefined;
+  do {
+    const res = await yt.data<{ items?: PlaylistResource[]; nextPageToken?: string }>("/playlists", {
+      part: "snippet,status,contentDetails",
+      mine: true,
+      maxResults: 50,
+      pageToken,
+    });
+    out.push(...(res.items ?? []).map(toPlaylist));
+    pageToken = res.nextPageToken;
+  } while (pageToken);
+  return out;
+}
+
+interface PlaylistItemResource {
+  id: string;
+  snippet?: { title?: string; position?: number; resourceId?: { videoId?: string } };
+}
+
+export interface PlaylistEntry {
+  item_id: string;
+  video_id?: string;
+  title?: string;
+  position?: number;
+}
+
+export async function playlistEntries(yt: YouTubeClient, playlistId: string): Promise<PlaylistEntry[]> {
+  const out: PlaylistEntry[] = [];
+  let pageToken: string | undefined;
+  do {
+    const res = await yt.data<{ items?: PlaylistItemResource[]; nextPageToken?: string }>("/playlistItems", {
+      part: "snippet",
+      playlistId,
+      maxResults: 50,
+      pageToken,
+    });
+    out.push(
+      ...(res.items ?? []).map((i) => ({ item_id: i.id, video_id: i.snippet?.resourceId?.videoId, title: i.snippet?.title, position: i.snippet?.position })),
+    );
+    pageToken = res.nextPageToken;
+  } while (pageToken);
+  return out;
+}
+
+export async function savePlaylist(
+  yt: YouTubeClient,
+  opts: { playlistId?: string; title: string; description?: string; privacy: string; language?: string; dryRun: boolean },
+) {
+  const snippet = { title: opts.title, description: opts.description ?? "", ...(opts.language ? { defaultLanguage: opts.language } : {}) };
+  const body = { snippet, status: { privacyStatus: opts.privacy } };
+  if (opts.playlistId) {
+    const current = (await myPlaylists(yt)).find((p) => p.id === opts.playlistId);
+    if (!current) throw new Error(`Playlist ${opts.playlistId} is not one of this channel's playlists.`);
+    if (opts.dryRun) return { status: "dry_run" as const, before: current, after: { ...body, id: opts.playlistId } };
+    const res = await yt.write<PlaylistResource>("PUT", "/playlists", { part: "snippet,status" }, { id: opts.playlistId, ...body });
+    return { status: "updated" as const, playlist: toPlaylist(res) };
+  }
+  const same = (await myPlaylists(yt)).filter((p) => p.title.trim().toLowerCase() === opts.title.trim().toLowerCase());
+  if (same.length) {
+    throw new Error(`The channel already has a playlist titled '${opts.title}' (${same.map((p) => p.id).join(", ")}). Pass playlist_id to change it.`);
+  }
+  if (opts.dryRun) return { status: "dry_run" as const, would_create: body };
+  const res = await yt.write<PlaylistResource>("POST", "/playlists", { part: "snippet,status" }, body);
+  return { status: "created" as const, playlist: toPlaylist(res) };
+}
+
+export async function addToPlaylist(yt: YouTubeClient, opts: { playlistId: string; videoIds: string[]; position?: number; dryRun: boolean }) {
+  const present = new Set((await playlistEntries(yt, opts.playlistId)).map((e) => e.video_id));
+  const toAdd = [...new Set(opts.videoIds)].filter((id) => !present.has(id));
+  const skipped = opts.videoIds.filter((id) => present.has(id));
+  if (opts.dryRun) return { status: "dry_run" as const, playlist_id: opts.playlistId, would_add: toAdd, already_there: skipped };
+  const added: string[] = [];
+  for (const [i, videoId] of toAdd.entries()) {
+    await yt.write("POST", "/playlistItems", { part: "snippet" }, {
+      snippet: {
+        playlistId: opts.playlistId,
+        resourceId: { kind: "youtube#video", videoId },
+        ...(opts.position !== undefined ? { position: opts.position + i } : {}),
+      },
+    });
+    added.push(videoId);
+  }
+  return { status: "added" as const, playlist_id: opts.playlistId, added, already_there: skipped };
+}

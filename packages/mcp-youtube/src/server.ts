@@ -6,7 +6,8 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 
 import { commentThreads, LIFETIME_START, listVideos, message, myChannel, myChannels, reachMetrics, setupReach, videoDetails, videoReport } from "./channel.js";
-import { OAuthManager, type OAuthOptions } from "./oauth.js";
+import { addToPlaylist, downloadCaption, listCaptions, myPlaylists, playlistEntries, savePlaylist, updateVideo, uploadCaption } from "./edit.js";
+import { canEdit, OAuthManager, type OAuthOptions } from "./oauth.js";
 import { assertProfileName, ProfileStore, publicProfile } from "./profiles.js";
 import { takeSnapshot } from "./snapshot.js";
 import { rowsToObjects, today, YouTubeClient, type AnalyticsResponse, type ApiEndpoints } from "./youtube.js";
@@ -47,6 +48,11 @@ function guarded<Args>(handler: (args: Args) => Promise<CallToolResult>) {
 }
 
 const READ = { readOnlyHint: true, openWorldHint: true } as const;
+const EDIT = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true } as const;
+const dryRunArg = z.boolean().default(false).describe("Only show what would change; nothing is sent to YouTube.");
+const languageArg = z
+  .string()
+  .regex(/^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*$/, "Use a BCP-47 code such as 'pt-BR' or 'en'");
 
 export function createServer(options: ServerOptions): McpServer {
   const server = new McpServer({ name: "mcp-youtube", title: "YouTube (unofficial)", version, websiteUrl: WEBSITE_URL });
@@ -58,6 +64,18 @@ export function createServer(options: ServerOptions): McpServer {
     return new YouTubeClient(oauth, await store.require(assertProfileName(profile)), options.apis);
   }
 
+  /** A client for changes: refuses profiles that were authorized read-only. */
+  async function editor(profile: string): Promise<YouTubeClient> {
+    const stored = await store.require(assertProfileName(profile));
+    if (!canEdit(stored.scopes)) {
+      throw new Error(
+        `Profile '${profile}' was authorized read-only. To change videos, captions or playlists, call auth_start with access 'edit' ` +
+          "(the Google Cloud consent screen must list the youtube.force-ssl scope: GOOGLE_CLOUD.md, part 9).",
+      );
+    }
+    return new YouTubeClient(oauth, stored, options.apis);
+  }
+
   // ------------------------------------------------------------ authorization
 
   server.registerTool(
@@ -65,16 +83,18 @@ export function createServer(options: ServerOptions): McpServer {
     {
       title: "Authorize a channel",
       description:
-        "Opens Google's sign-in in the browser so the user can authorize READ-ONLY access to one channel, saved under a profile name. " +
+        "Opens Google's sign-in in the browser so the user can authorize access to one channel, saved under a profile name. " +
+        "access 'read' (default) only reads; 'edit' also lets the edit tools change video details, captions and playlists (never upload or delete videos). " +
         "The user picks the Google account and, if it has several, the channel or brand account. Waits up to wait_seconds; " +
         "if still pending, call auth_status later (the sign-in stays open for 10 minutes). Re-running it replaces the profile's authorization.",
       inputSchema: {
         profile: profileArg,
+        access: z.enum(["read", "edit"]).default("read").describe("'edit' adds the scope the edit tools need."),
         wait_seconds: z.number().int().min(0).max(MAX_WAIT_SECONDS).default(45),
       },
       annotations: { readOnlyHint: false, idempotentHint: false, openWorldHint: true },
     },
-    guarded(async ({ profile, wait_seconds }) => {
+    guarded(async ({ profile, access, wait_seconds }) => {
       assertProfileName(profile);
       const { url, done } = await oauth.start(profile, async (tokens) => {
         oauth.rememberAccessToken(profile, tokens.accessToken, tokens.expiresIn);
@@ -82,7 +102,7 @@ export function createServer(options: ServerOptions): McpServer {
           profile,
           refresh_token: tokens.refreshToken,
           scopes: tokens.scopes,
-          access: "read" as const,
+          access: canEdit(tokens.scopes) ? ("edit" as const) : ("read" as const),
           account_email: tokens.email,
           authorized_at: new Date().toISOString(),
         };
@@ -90,7 +110,7 @@ export function createServer(options: ServerOptions): McpServer {
         const stored = { ...draft, channel: channel && { id: channel.id, title: channel.title, handle: channel.handle } };
         await store.save(stored);
         return stored;
-      });
+      }, access);
       const result = await Promise.race([
         done,
         new Promise<undefined>((r) => setTimeout(() => r(undefined), wait_seconds * 1000).unref()),
@@ -104,6 +124,18 @@ export function createServer(options: ServerOptions): McpServer {
         });
       }
       if (result.status === "failed") return ok(result, true);
+      if (access === "edit" && result.stored?.access !== "edit") {
+        return ok(
+          {
+            status: "authorized_read_only",
+            profile: publicProfile(result.stored!),
+            error:
+              "Google did not grant the edit scope. Add https://www.googleapis.com/auth/youtube.force-ssl to the OAuth consent screen (Data access), " +
+              "then run auth_start again with access 'edit' and keep every box checked on the consent page.",
+          },
+          true,
+        );
+      }
       return ok({
         status: "authorized",
         profile: publicProfile(result.stored!),
@@ -334,6 +366,151 @@ export function createServer(options: ServerOptions): McpServer {
     },
     guarded(async ({ profile, video_id, start_date, end_date }) =>
       ok(await reachMetrics(await client(profile), cacheDir(profile), { videoId: video_id, start: start_date, end: end_date })),
+    ),
+  );
+
+  // ------------------------------------------------------------ changes (need a profile authorized with access "edit")
+
+  server.registerTool(
+    "video_update",
+    {
+      title: "Update a video's details",
+      description:
+        "Changes the title, description, tags, category or languages of one of the channel's videos (scheduled and private ones too); fields left out stay as they are. " +
+        "Common categories: 1 Film & Animation, 10 Music, 20 Gaming, 22 People & Blogs, 23 Comedy, 24 Entertainment, 25 News & Politics, 26 Howto & Style, " +
+        "27 Education, 28 Science & Technology, 29 Nonprofits & Activism. Answers with each field before and after. 50 quota units. Needs access 'edit'.",
+      inputSchema: {
+        profile: profileArg,
+        video_id: z.string().min(1),
+        title: z.string().min(1).max(100).optional(),
+        description: z.string().max(5000).optional(),
+        tags: z.array(z.string().min(1)).optional().describe("Replaces all tags."),
+        category_id: z.string().regex(/^\d+$/).optional(),
+        default_language: languageArg.optional().describe("Language of the title and description, e.g. 'pt-BR'."),
+        default_audio_language: languageArg.optional().describe("Language spoken in the video, e.g. 'pt-BR'."),
+        dry_run: dryRunArg,
+      },
+      annotations: EDIT,
+    },
+    guarded(async ({ profile, video_id, title, description, tags, category_id, default_language, default_audio_language, dry_run }) =>
+      ok(
+        await updateVideo(
+          await editor(profile),
+          video_id,
+          { title, description, tags, categoryId: category_id, defaultLanguage: default_language, defaultAudioLanguage: default_audio_language },
+          dry_run,
+        ),
+      ),
+    ),
+  );
+
+  server.registerTool(
+    "captions_list",
+    {
+      title: "Caption tracks of a video",
+      description: "The caption tracks of one of the channel's videos: language, name, kind (standard = sent by the owner, asr = automatic). 50 quota units. Needs access 'edit' (Google requires it to list captions).",
+      inputSchema: { profile: profileArg, video_id: z.string().min(1) },
+      annotations: READ,
+    },
+    guarded(async ({ profile, video_id }) => ok({ video_id, tracks: await listCaptions(await editor(profile), video_id) })),
+  );
+
+  server.registerTool(
+    "caption_download",
+    {
+      title: "Save a caption track to a file",
+      description:
+        "Saves one caption track of the channel's video (caption_id from captions_list; YouTube's automatic track included) to a file on this computer. " +
+        "200 quota units. Needs access 'edit'.",
+      inputSchema: {
+        profile: profileArg,
+        caption_id: z.string().min(1),
+        format: z.enum(["srt", "vtt", "sbv"]).default("srt"),
+        output: z.string().min(1).describe("Absolute path of the file to write."),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
+    guarded(async ({ profile, caption_id, format, output }) => ok(await downloadCaption(await editor(profile), { captionId: caption_id, format, output }))),
+  );
+
+  server.registerTool(
+    "caption_upload",
+    {
+      title: "Send a caption file",
+      description:
+        "Sends an .srt or .vtt file on this computer as a published caption track of one of the channel's videos. If a track the owner sent already exists " +
+        "in that language (and name), it is only replaced with replace: true. YouTube's automatic track is never touched. 400 quota units (+50 to replace). Needs access 'edit'.",
+      inputSchema: {
+        profile: profileArg,
+        video_id: z.string().min(1),
+        file: z.string().min(1).describe("Absolute path of the .srt or .vtt file."),
+        language: languageArg.describe("Language of the captions, e.g. 'pt-BR'."),
+        name: z.string().max(150).default("").describe("Track name shown to viewers; empty shows only the language."),
+        replace: z.boolean().default(false),
+        dry_run: dryRunArg,
+      },
+      annotations: { ...EDIT, destructiveHint: true },
+    },
+    guarded(async ({ profile, video_id, file, language, name, replace, dry_run }) =>
+      ok(await uploadCaption(await editor(profile), { videoId: video_id, file, language, name, replace, dryRun: dry_run })),
+    ),
+  );
+
+  server.registerTool(
+    "playlists",
+    {
+      title: "Playlists",
+      description: "The channel's playlists (title, privacy, number of videos), or, with playlist_id, the videos of one playlist in order. 1 quota unit per 50.",
+      inputSchema: { profile: profileArg, playlist_id: z.string().min(1).optional() },
+      annotations: READ,
+    },
+    guarded(async ({ profile, playlist_id }) => {
+      const yt = await client(profile);
+      return ok(playlist_id ? { playlist_id, videos: await playlistEntries(yt, playlist_id) } : { playlists: await myPlaylists(yt) });
+    }),
+  );
+
+  server.registerTool(
+    "playlist_save",
+    {
+      title: "Create or change a playlist",
+      description:
+        "Without playlist_id, creates a playlist (refused if the channel already has one with the same title); with it, replaces that playlist's title, description and privacy. " +
+        "50 quota units. Needs access 'edit'.",
+      inputSchema: {
+        profile: profileArg,
+        playlist_id: z.string().min(1).optional(),
+        title: z.string().min(1).max(150),
+        description: z.string().max(5000).optional(),
+        privacy: z.enum(["public", "unlisted", "private"]).default("public"),
+        default_language: languageArg.optional(),
+        dry_run: dryRunArg,
+      },
+      annotations: EDIT,
+    },
+    guarded(async ({ profile, playlist_id, title, description, privacy, default_language, dry_run }) =>
+      ok(await savePlaylist(await editor(profile), { playlistId: playlist_id, title, description, privacy, language: default_language, dryRun: dry_run })),
+    ),
+  );
+
+  server.registerTool(
+    "playlist_add",
+    {
+      title: "Add videos to a playlist",
+      description:
+        "Adds videos to a playlist in the given order, at the end or from position (0 = first). Videos already in it are skipped. Scheduled and private videos can be added; " +
+        "viewers only see them once public. 50 quota units per video. Needs access 'edit'.",
+      inputSchema: {
+        profile: profileArg,
+        playlist_id: z.string().min(1),
+        video_ids: z.array(z.string().min(1)).min(1).max(50),
+        position: z.number().int().min(0).optional(),
+        dry_run: dryRunArg,
+      },
+      annotations: EDIT,
+    },
+    guarded(async ({ profile, playlist_id, video_ids, position, dry_run }) =>
+      ok(await addToPlaylist(await editor(profile), { playlistId: playlist_id, videoIds: video_ids, position, dryRun: dry_run })),
     ),
   );
 

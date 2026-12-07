@@ -14,7 +14,7 @@ An MCP server that lets AI assistants read your YouTube channels through Google'
 | YouTube Analytics API v2 | Owner analytics: views, watch time, average view duration and percentage, retention curve, traffic sources, subscribers, Shorts vs long videos |
 | YouTube Reporting API | Daily reach files: thumbnail impressions and click-through rate |
 
-This version is **read-only**: it asks Google only for read scopes and cannot change anything visible on a channel.
+By default a profile is **read-only**: it gets only read scopes and cannot change anything visible on a channel. A profile authorized with `access: "edit"` also gets one edit scope, used only by the edit tools: a video's details (title, description, tags, category, languages), caption files and playlists. Uploading or deleting videos is not part of this server.
 
 ## Requirements
 
@@ -80,8 +80,17 @@ Who should sign in: the account that owns the channel, or an owner or manager of
 | `reach_setup` | Starts the daily impressions and CTR files (run once per channel, as early as possible) | Creates reporting jobs, nothing visible |
 | `reach_metrics` | Impressions and CTR per video from those files | Caches files locally |
 | `snapshot` | Saves a JSON file with everything above for the whole channel | Writes one file |
+| `playlists` | The channel's playlists, or the videos of one in order | No |
+| `video_update` | Title, description, tags, category or languages of a video (fields left out are kept) | **Yes** (edit) |
+| `captions_list` | Caption tracks of a video | No (needs edit access) |
+| `caption_download` | Saves a caption track (YouTube's automatic one too) to a file | No (needs edit access) |
+| `caption_upload` | Sends an .srt/.vtt file as a caption track; replaces the owner's track only when asked | **Yes** (edit) |
+| `playlist_save` | Creates a playlist, or changes one's title, description and privacy | **Yes** (edit) |
+| `playlist_add` | Adds videos to a playlist in order, skipping those already there | **Yes** (edit) |
 
-All tools are free; they only use your project's daily API quota (10,000 units for the Data API).
+Every edit tool takes `dry_run: true` to show what would change without sending anything.
+
+All tools are free; they only use your project's daily API quota (10,000 units for the Data API). A caption upload costs 400 units, other changes 50.
 
 ## Good to know
 

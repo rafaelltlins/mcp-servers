@@ -11,7 +11,7 @@ Ao autorizar um perfil, você permite que ele leia, pelas APIs oficiais do Googl
 - os dados públicos do seu canal e os dados dos seus vídeos (títulos, descrições, durações, contadores);
 - o YouTube Analytics e os relatórios de alcance do seu canal (visualizações, tempo assistido, retenção, origens de tráfego, impressões, taxa de cliques).
 
-Ele não consegue mudar nada no seu canal.
+Com essa autorização ele não consegue mudar nada no seu canal. Só se você autorizar um perfil com acesso de edição (`youtube.force-ssl`) as ferramentas de edição podem mudar, quando você pedir, título, descrição, tags, categoria e idiomas de um vídeo, as faixas de legenda dele e as suas playlists. Ele nunca envia nem apaga vídeos.
 
 ## Para onde vão os dados
 

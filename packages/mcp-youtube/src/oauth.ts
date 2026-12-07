@@ -4,13 +4,29 @@ import type { AddressInfo } from "node:net";
 
 import type { ProfileStore, StoredProfile } from "./profiles.js";
 
-/** Read-only scopes. Writing to a channel is not part of this version. */
+/** Read-only scopes: every profile gets these. */
 export const READ_SCOPES = [
   "openid",
   "email",
   "https://www.googleapis.com/auth/youtube.readonly",
   "https://www.googleapis.com/auth/yt-analytics.readonly",
 ];
+
+/**
+ * Added only when the user asks for edit access. youtube.force-ssl lets the server change a video's details, send
+ * captions and manage playlists; uploading videos (youtube.upload) is not part of this server.
+ */
+export const EDIT_SCOPES = ["https://www.googleapis.com/auth/youtube.force-ssl"];
+
+export type Access = "read" | "edit";
+
+export function scopesFor(access: Access): string[] {
+  return access === "edit" ? [...READ_SCOPES, ...EDIT_SCOPES] : READ_SCOPES;
+}
+
+export function canEdit(scopes: string[]): boolean {
+  return EDIT_SCOPES.every((s) => scopes.includes(s));
+}
 
 export interface OAuthEndpoints {
   authUrl: string;
@@ -52,6 +68,7 @@ export interface FlowResult {
 interface PendingFlow {
   profile: string;
   url: string;
+  access: Access;
   done: Promise<FlowResult>;
   result?: FlowResult;
   close: () => void;
@@ -86,9 +103,11 @@ export class OAuthManager {
   async start(
     profile: string,
     onAuthorized: (tokens: { refreshToken: string; scopes: string[]; email?: string; accessToken: string; expiresIn: number }) => Promise<StoredProfile>,
+    access: Access = "read",
   ): Promise<{ url: string; done: Promise<FlowResult> }> {
     const existing = this.flows.get(profile);
-    if (existing && !existing.result) return { url: existing.url, done: existing.done };
+    if (existing && !existing.result && existing.access === access) return { url: existing.url, done: existing.done };
+    if (existing && !existing.result) this.forget(profile);
 
     const { clientId, clientSecret } = this.credentials();
     const verifier = randomBytes(32).toString("base64url");
@@ -168,7 +187,7 @@ export class OAuthManager {
       client_id: clientId,
       redirect_uri: redirectUri,
       response_type: "code",
-      scope: READ_SCOPES.join(" "),
+      scope: scopesFor(access).join(" "),
       access_type: "offline",
       // consent: always return a refresh token. select_account: choose the account (and channel) each time.
       prompt: "consent select_account",
@@ -178,7 +197,7 @@ export class OAuthManager {
       state,
     });
     const url = `${this.endpoints.authUrl}?${params}`;
-    this.flows.set(profile, { profile, url, done, close: () => server.close() });
+    this.flows.set(profile, { profile, url, access, done, close: () => server.close() });
     try {
       await this.options.openUrl?.(url);
     } catch {
