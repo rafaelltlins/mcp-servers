@@ -31,6 +31,11 @@ const VIDEOS: Record<string, unknown> = {
     snippet: { title: "Private", categoryId: "22" },
     status: { privacyStatus: "private", embeddable: true, license: "youtube", selfDeclaredMadeForKids: false, containsSyntheticMedia: false },
   },
+  vidLoc: {
+    id: "vidLoc",
+    snippet: { title: "Título", categoryId: "27", defaultLanguage: "pt-BR" },
+    localizations: { en: { title: "Old title", description: "Old" } },
+  },
   vidShort: {
     id: "vidShort",
     snippet: { title: "Short", publishedAt: "2026-10-05T00:00:00Z" },
@@ -512,6 +517,30 @@ auto ${url.searchParams.get("tfmt")}
     expect(sent.status.selfDeclaredMadeForKids).toBe(false);
     expect(sent.paidProductPlacementDetails).toEqual({ hasPaidProductPlacement: false });
     expect(sent.snippet).toBeUndefined();
+  });
+
+  it("adds translated titles and descriptions, from text or files, keeping the other languages", async () => {
+    await connect();
+    await authorize("my-channel", "edit");
+    const desc = join(home, "descricao.txt");
+    await writeFile(desc, `${String.fromCharCode(0xfeff)}Descripción${String.fromCharCode(10)}`, "utf8");
+    const res = await call("video_localizations", {
+      profile: "my-channel",
+      video_id: "vidLoc",
+      localizations: { es: { title: "Título es", description_file: desc } },
+    });
+    expect(res.isError).toBe(false);
+    expect(res.data.languages).toEqual(["en", "es"]);
+    expect(writes[0]!.query.get("part")).toBe("localizations");
+    const sent = JSON.parse(writes[0]!.body);
+    expect(sent.localizations).toEqual({ en: { title: "Old title", description: "Old" }, es: { title: "Título es", description: "Descripción" } });
+
+    const same = await call("video_localizations", { profile: "my-channel", video_id: "vidLoc", localizations: { en: { title: "Old title" } } });
+    expect(same.data.status).toBe("unchanged");
+    const main = await call("video_localizations", { profile: "my-channel", video_id: "vidLoc", localizations: { "pt-BR": { title: "x" } } });
+    expect(main.data.error).toContain("default language");
+    const noLang = await call("video_localizations", { profile: "my-channel", video_id: "vidLong", localizations: { es: { title: "x" } } });
+    expect(noLang.data.error).toContain("no default language");
   });
 
   it("uploads a caption file, refuses a duplicate and replaces it on request", async () => {

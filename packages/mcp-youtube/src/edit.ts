@@ -107,6 +107,74 @@ export async function updateVideo(yt: YouTubeClient, videoId: string, changes: V
   return { video_id: videoId, status: "updated" as const, changes: changed };
 }
 
+// ---------------------------------------------------------------- localizations (title and description per language)
+
+export interface LocalizationInput {
+  title?: string;
+  description?: string;
+  /** Absolute path of a UTF-8 text file with the title (used when title is left out). */
+  title_file?: string;
+  /** Absolute path of a UTF-8 text file with the description (used when description is left out). */
+  description_file?: string;
+}
+
+async function textFrom(value: string | undefined, file: string | undefined, what: string, lang: string) {
+  if (value !== undefined) return value;
+  if (file === undefined) return undefined;
+  if (!isAbsolute(file)) throw new Error(`${lang}: ${what}_file must be an absolute path.`);
+  return (await readFile(file, "utf8")).replace(/^﻿/, "").replace(/\s+$/, "");
+}
+
+/**
+ * Adds or changes the title and description of a video in other languages (videos.localizations). Languages not named
+ * keep what they have; `remove` takes languages out. The video's default language must be set, and it cannot be
+ * localized here (its title and description are the main ones).
+ */
+export async function updateLocalizations(
+  yt: YouTubeClient,
+  videoId: string,
+  input: Record<string, LocalizationInput>,
+  remove: string[],
+  dryRun: boolean,
+) {
+  const res = await yt.data<{ items?: { id: string; snippet?: VideoSnippet; localizations?: Record<string, { title?: string; description?: string }> }[] }>(
+    "/videos",
+    { part: "snippet,localizations", id: videoId },
+  );
+  const item = res.items?.[0];
+  if (!item?.snippet) throw new Error(`Video ${videoId} not found, or this account cannot see it.`);
+  const main = item.snippet.defaultLanguage;
+  if (!main) throw new Error("The video has no default language; set default_language with video_update first (YouTube requires it for translations).");
+  const current = item.localizations ?? {};
+  const next: Record<string, { title: string; description: string }> = {};
+  for (const [lang, v] of Object.entries(current)) next[lang] = { title: v.title ?? "", description: v.description ?? "" };
+  const changed: FieldChange[] = [];
+  for (const [lang, v] of Object.entries(input)) {
+    if (lang.toLowerCase() === main.toLowerCase()) throw new Error(`${lang} is the video's default language; change its title and description with video_update.`);
+    const title = await textFrom(v.title, v.title_file, "title", lang);
+    const description = await textFrom(v.description, v.description_file, "description", lang);
+    const before = current[lang];
+    const after = { title: title ?? before?.title ?? "", description: description ?? before?.description ?? "" };
+    if (!after.title) throw new Error(`${lang}: a title is required.`);
+    if (after.title.length > 100) throw new Error(`${lang}: title has ${after.title.length} characters (YouTube allows 100).`);
+    if (after.description.length > 5000) throw new Error(`${lang}: description has ${after.description.length} characters (YouTube allows 5000).`);
+    if (/[<>]/.test(after.title + after.description)) throw new Error(`${lang}: YouTube does not accept < or > in titles and descriptions.`);
+    if (before?.title === after.title && (before?.description ?? "") === after.description) continue;
+    next[lang] = after;
+    changed.push({ field: lang, before: before ? { title: before.title } : null, after: { title: after.title, description_chars: after.description.length } });
+  }
+  for (const lang of remove) {
+    if (!next[lang]) continue;
+    delete next[lang];
+    changed.push({ field: lang, before: { title: current[lang]?.title }, after: null });
+  }
+  const languages = Object.keys(next).sort();
+  if (!changed.length) return { video_id: videoId, default_language: main, status: "unchanged" as const, changes: [], languages };
+  if (dryRun) return { video_id: videoId, default_language: main, status: "dry_run" as const, changes: changed, languages };
+  await yt.write("PUT", "/videos", { part: "localizations" }, { id: videoId, localizations: next });
+  return { video_id: videoId, default_language: main, status: "updated" as const, changes: changed, languages };
+}
+
 // ---------------------------------------------------------------- captions
 
 interface CaptionResource {

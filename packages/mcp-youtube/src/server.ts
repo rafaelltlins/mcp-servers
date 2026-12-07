@@ -6,7 +6,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 
 import { commentThreads, LIFETIME_START, listVideos, message, myChannel, myChannels, reachMetrics, setupReach, videoDetails, videoReport } from "./channel.js";
-import { addToPlaylist, downloadCaption, listCaptions, myPlaylists, playlistEntries, savePlaylist, updateVideo, uploadCaption } from "./edit.js";
+import { addToPlaylist, downloadCaption, listCaptions, myPlaylists, playlistEntries, savePlaylist, updateLocalizations, updateVideo, uploadCaption } from "./edit.js";
 import { canEdit, OAuthManager, type OAuthOptions } from "./oauth.js";
 import { assertProfileName, ProfileStore, publicProfile } from "./profiles.js";
 import { takeSnapshot } from "./snapshot.js";
@@ -419,6 +419,39 @@ export function createServer(options: ServerOptions): McpServer {
           dry_run,
         ),
       ),
+    ),
+  );
+
+  server.registerTool(
+    "video_localizations",
+    {
+      title: "Translate a video's title and description",
+      description:
+        "Adds or changes the title and description of one of the channel's videos in other languages (what viewers see when their YouTube is set to that language). " +
+        "Languages not named keep what they have; remove takes languages out. Give the text directly or as absolute paths to UTF-8 text files (title_file, description_file). " +
+        "The video's default language must be set (see video_update) and cannot be one of them. Answers with each language before and after. 51 quota units. Needs access 'edit'.",
+      inputSchema: {
+        profile: profileArg,
+        video_id: z.string().min(1),
+        localizations: z
+          .record(
+            languageArg,
+            z.object({
+              title: z.string().min(1).max(100).optional(),
+              description: z.string().max(5000).optional(),
+              title_file: z.string().min(1).optional(),
+              description_file: z.string().min(1).optional(),
+            }),
+          )
+          .default({})
+          .describe("Language code (e.g. 'es', 'en') to its title and description."),
+        remove: z.array(languageArg).default([]).describe("Languages to take out."),
+        dry_run: dryRunArg,
+      },
+      annotations: EDIT,
+    },
+    guarded(async ({ profile, video_id, localizations, remove, dry_run }) =>
+      ok(await updateLocalizations(await editor(profile), video_id, localizations, remove, dry_run)),
     ),
   );
 

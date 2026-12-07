@@ -82,6 +82,7 @@ Who should sign in: the account that owns the channel, or an owner or manager of
 | `snapshot` | Saves a JSON file with everything above for the whole channel | Writes one file |
 | `playlists` | The channel's playlists, or the videos of one in order | No |
 | `video_update` | Title, description, tags, category, languages, privacy, schedule (`publish_at`) or declarations (AI-altered content, made for kids, paid promotion) of a video (fields left out are kept) | **Yes** (edit) |
+| `video_localizations` | Title and description of a video in other languages (from text or from files); other languages are kept | **Yes** (edit) |
 | `captions_list` | Caption tracks of a video | No (needs edit access) |
 | `caption_download` | Saves a caption track (YouTube's automatic one too) to a file | No (needs edit access) |
 | `caption_upload` | Sends an .srt/.vtt file as a caption track; replaces the owner's track only when asked | **Yes** (edit) |
