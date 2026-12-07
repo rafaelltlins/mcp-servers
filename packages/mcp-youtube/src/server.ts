@@ -376,7 +376,7 @@ export function createServer(options: ServerOptions): McpServer {
     {
       title: "Update a video's details",
       description:
-        "Changes the title, description, tags, category, languages, privacy or schedule of one of the channel's videos (scheduled and private ones too); fields left out stay as they are. " +
+        "Changes the title, description, tags, category, languages, privacy, schedule or declarations (altered/synthetic content, made for kids, paid promotion) of one of the channel's videos (scheduled and private ones too); fields left out stay as they are. " +
         "publish_at schedules a private video: YouTube makes it public at that time (it cannot be set on a video that is already public). " +
         "Common categories: 1 Film & Animation, 10 Music, 20 Gaming, 22 People & Blogs, 23 Comedy, 24 Entertainment, 25 News & Politics, 26 Howto & Style, " +
         "27 Education, 28 Science & Technology, 29 Nonprofits & Activism. Answers with each field before and after. 50 quota units. Needs access 'edit'.",
@@ -391,11 +391,14 @@ export function createServer(options: ServerOptions): McpServer {
         default_audio_language: languageArg.optional().describe("Language spoken in the video, e.g. 'pt-BR'."),
         privacy: z.enum(["public", "unlisted", "private"]).optional().describe("Making it public or unlisted now drops a schedule."),
         publish_at: z.string().min(1).optional().describe("ISO 8601 with time zone, e.g. '2026-12-13T09:00:00-03:00'. Keeps the video private until then."),
+        ai_altered: z.boolean().optional().describe("Altered or synthetic content declaration (realistic people, events or places made or changed with AI): true = yes, false = no."),
+        made_for_kids: z.boolean().optional().describe("Made for kids declaration."),
+        paid_promotion: z.boolean().optional().describe("Paid promotion declaration (product placement, sponsorship, endorsement)."),
         dry_run: dryRunArg,
       },
       annotations: EDIT,
     },
-    guarded(async ({ profile, video_id, title, description, tags, category_id, default_language, default_audio_language, privacy, publish_at, dry_run }) =>
+    guarded(async ({ profile, video_id, title, description, tags, category_id, default_language, default_audio_language, privacy, publish_at, ai_altered, made_for_kids, paid_promotion, dry_run }) =>
       ok(
         await updateVideo(
           await editor(profile),
@@ -409,6 +412,9 @@ export function createServer(options: ServerOptions): McpServer {
             defaultAudioLanguage: default_audio_language,
             privacyStatus: privacy,
             publishAt: publish_at,
+            containsSyntheticMedia: ai_altered,
+            selfDeclaredMadeForKids: made_for_kids,
+            hasPaidProductPlacement: paid_promotion,
           },
           dry_run,
         ),

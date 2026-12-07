@@ -81,7 +81,7 @@ Quem deve fazer o login: a conta dona do canal, ou um proprietário ou gerente d
 | `reach_metrics` | Impressões e CTR por vídeo a partir desses arquivos | Guarda os arquivos em cache |
 | `snapshot` | Salva um JSON com tudo isso para o canal inteiro | Grava um arquivo |
 | `playlists` | As playlists do canal, ou os vídeos de uma, em ordem | Não |
-| `video_update` | Título, descrição, tags, categoria, idiomas, visibilidade ou agendamento (`publish_at`) de um vídeo (o que não for passado fica como está) | **Sim** (edição) |
+| `video_update` | Título, descrição, tags, categoria, idiomas, visibilidade, agendamento (`publish_at`) ou declarações (conteúdo alterado por IA, para crianças, promoção paga) de um vídeo (o que não for passado fica como está) | **Sim** (edição) |
 | `captions_list` | As faixas de legenda de um vídeo | Não (pede acesso de edição) |
 | `caption_download` | Salva uma faixa de legenda (inclusive a automática do YouTube) num arquivo | Não (pede acesso de edição) |
 | `caption_upload` | Envia um .srt/.vtt como faixa de legenda; só substitui a faixa do dono quando pedido | **Sim** (edição) |

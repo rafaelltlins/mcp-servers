@@ -40,6 +40,12 @@ export type VideoChanges = Partial<Pick<VideoSnippet, (typeof SNIPPET_FIELDS)[nu
   privacyStatus?: string;
   /** ISO 8601, in the future: schedules the video. */
   publishAt?: string;
+  /** "Altered or synthetic content" (YouTube Studio: "Uso de IA"): true = yes, false = no. */
+  containsSyntheticMedia?: boolean;
+  /** "Made for kids" declaration. */
+  selfDeclaredMadeForKids?: boolean;
+  /** "Paid promotion" declaration (product placement, sponsorship, endorsement). */
+  hasPaidProductPlacement?: boolean;
 };
 
 export interface FieldChange {
@@ -70,7 +76,9 @@ export async function updateVideo(yt: YouTubeClient, videoId: string, changes: V
     }
     changes = { ...changes, privacyStatus: "private", publishAt: new Date(when).toISOString().replace(/\.\d{3}Z$/, "Z") };
   }
-  const res = await yt.data<{ items?: { id: string; snippet?: VideoSnippet; status?: VideoStatus }[] }>("/videos", { part: "snippet,status", id: videoId });
+  const res = await yt.data<{
+    items?: { id: string; snippet?: VideoSnippet; status?: VideoStatus; paidProductPlacementDetails?: { hasPaidProductPlacement?: boolean } }[];
+  }>("/videos", { part: "snippet,status,paidProductPlacementDetails", id: videoId });
   const item = res.items?.[0];
   if (!item?.snippet) throw new Error(`Video ${videoId} not found, or this account cannot see it.`);
   const currentStatus = item.status ?? {};
@@ -85,14 +93,16 @@ export async function updateVideo(yt: YouTubeClient, videoId: string, changes: V
     delete status.out.publishAt;
     status.changed.push({ field: "publishAt", before: currentStatus.publishAt, after: null });
   }
-  const changed = [...snippet.changed, ...status.changed];
+  const paid = merge(["hasPaidProductPlacement"], item.paidProductPlacementDetails ?? {}, changes as Record<string, unknown>);
+  const changed = [...snippet.changed, ...status.changed, ...paid.changed];
   if (snippet.out.title === undefined || snippet.out.categoryId === undefined) throw new Error("YouTube needs a title and a category to update a video.");
   if (!changed.length) return { video_id: videoId, status: "unchanged" as const, changes: [] };
   if (dryRun) return { video_id: videoId, status: "dry_run" as const, changes: changed };
-  const parts = [snippet.changed.length ? "snippet" : "", status.changed.length ? "status" : ""].filter(Boolean);
+  const parts = [snippet.changed.length ? "snippet" : "", status.changed.length ? "status" : "", paid.changed.length ? "paidProductPlacementDetails" : ""].filter(Boolean);
   const body: Record<string, unknown> = { id: videoId };
   if (snippet.changed.length) body.snippet = snippet.out;
   if (status.changed.length) body.status = status.out;
+  if (paid.changed.length) body.paidProductPlacementDetails = paid.out;
   await yt.write("PUT", "/videos", { part: parts.join(",") }, body);
   return { video_id: videoId, status: "updated" as const, changes: changed };
 }

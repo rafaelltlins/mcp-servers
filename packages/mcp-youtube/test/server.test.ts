@@ -499,6 +499,21 @@ auto ${url.searchParams.get("tfmt")}
     expect(publicOne.data.error).toContain("already public");
   });
 
+  it("sets the AI, made-for-kids and paid promotion declarations", async () => {
+    await connect();
+    await authorize("my-channel", "edit");
+    const res = await call("video_update", { profile: "my-channel", video_id: "vidPriv", ai_altered: true, paid_promotion: false });
+    expect(res.isError).toBe(false);
+    expect(res.data.changes).toContainEqual({ field: "containsSyntheticMedia", before: false, after: true });
+    expect(res.data.changes).toContainEqual({ field: "hasPaidProductPlacement", before: null, after: false });
+    expect(writes[0]!.query.get("part")).toBe("status,paidProductPlacementDetails");
+    const sent = JSON.parse(writes[0]!.body);
+    expect(sent.status.containsSyntheticMedia).toBe(true);
+    expect(sent.status.selfDeclaredMadeForKids).toBe(false);
+    expect(sent.paidProductPlacementDetails).toEqual({ hasPaidProductPlacement: false });
+    expect(sent.snippet).toBeUndefined();
+  });
+
   it("uploads a caption file, refuses a duplicate and replaces it on request", async () => {
     await connect();
     await authorize("my-channel", "edit");
