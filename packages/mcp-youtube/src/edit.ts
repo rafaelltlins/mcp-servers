@@ -22,7 +22,25 @@ interface VideoSnippet {
 /** The snippet fields videos.update keeps; anything left out of the request would be cleared, so all are sent back. */
 const SNIPPET_FIELDS = ["title", "description", "tags", "categoryId", "defaultLanguage", "defaultAudioLanguage"] as const;
 
-export type VideoChanges = Partial<Pick<VideoSnippet, (typeof SNIPPET_FIELDS)[number]>>;
+interface VideoStatus {
+  privacyStatus?: string;
+  publishAt?: string;
+  embeddable?: boolean;
+  license?: string;
+  publicStatsViewable?: boolean;
+  selfDeclaredMadeForKids?: boolean;
+  containsSyntheticMedia?: boolean;
+}
+
+/** The status fields videos.update keeps; like the snippet, every one is sent back so nothing is reset. */
+const STATUS_FIELDS = ["privacyStatus", "publishAt", "embeddable", "license", "publicStatsViewable", "selfDeclaredMadeForKids", "containsSyntheticMedia"] as const;
+
+export type VideoChanges = Partial<Pick<VideoSnippet, (typeof SNIPPET_FIELDS)[number]>> & {
+  /** public | unlisted | private. With publishAt it must be private (YouTube makes it public at that time). */
+  privacyStatus?: string;
+  /** ISO 8601, in the future: schedules the video. */
+  publishAt?: string;
+};
 
 export interface FieldChange {
   field: string;
@@ -30,23 +48,52 @@ export interface FieldChange {
   after: unknown;
 }
 
-export async function updateVideo(yt: YouTubeClient, videoId: string, changes: VideoChanges, dryRun: boolean) {
-  const res = await yt.data<{ items?: { id: string; snippet?: VideoSnippet }[] }>("/videos", { part: "snippet", id: videoId });
-  const current = res.items?.[0]?.snippet;
-  if (!current) throw new Error(`Video ${videoId} not found, or this account cannot see it.`);
-
-  const snippet: VideoSnippet = {};
-  for (const field of SNIPPET_FIELDS) {
-    const value = changes[field] ?? current[field];
-    if (value !== undefined) (snippet as Record<string, unknown>)[field] = value;
+function merge<T extends object>(fields: readonly string[], current: T, changes: Record<string, unknown>) {
+  const out: Record<string, unknown> = {};
+  for (const f of fields) {
+    const value = changes[f] ?? (current as Record<string, unknown>)[f];
+    if (value !== undefined) out[f] = value;
   }
-  const changed: FieldChange[] = SNIPPET_FIELDS.filter((f) => changes[f] !== undefined && JSON.stringify(changes[f]) !== JSON.stringify(current[f])).map(
-    (f) => ({ field: f, before: current[f] ?? null, after: changes[f] }),
-  );
-  if (snippet.title === undefined || snippet.categoryId === undefined) throw new Error("YouTube needs a title and a category to update a video.");
+  const changed: FieldChange[] = fields
+    .filter((f) => changes[f] !== undefined && JSON.stringify(changes[f]) !== JSON.stringify((current as Record<string, unknown>)[f]))
+    .map((f) => ({ field: f, before: (current as Record<string, unknown>)[f] ?? null, after: changes[f] }));
+  return { out, changed };
+}
+
+export async function updateVideo(yt: YouTubeClient, videoId: string, changes: VideoChanges, dryRun: boolean) {
+  if (changes.publishAt !== undefined) {
+    const when = Date.parse(changes.publishAt);
+    if (Number.isNaN(when)) throw new Error("publish_at must be an ISO 8601 date and time, e.g. 2026-12-13T09:00:00-03:00.");
+    if (when <= Date.now()) throw new Error("publish_at must be in the future.");
+    if (changes.privacyStatus && changes.privacyStatus !== "private") {
+      throw new Error("A scheduled video stays private until publish_at; YouTube makes it public then. Leave privacy out or use 'private'.");
+    }
+    changes = { ...changes, privacyStatus: "private", publishAt: new Date(when).toISOString().replace(/\.\d{3}Z$/, "Z") };
+  }
+  const res = await yt.data<{ items?: { id: string; snippet?: VideoSnippet; status?: VideoStatus }[] }>("/videos", { part: "snippet,status", id: videoId });
+  const item = res.items?.[0];
+  if (!item?.snippet) throw new Error(`Video ${videoId} not found, or this account cannot see it.`);
+  const currentStatus = item.status ?? {};
+  if (currentStatus.privacyStatus === "public" && changes.publishAt) throw new Error("This video is already public; it can no longer be scheduled.");
+
+  const snippet = merge(SNIPPET_FIELDS, item.snippet, changes);
+  const statusChanges = { ...changes } as Record<string, unknown>;
+  // Making a scheduled video public or unlisted now drops its schedule.
+  if (changes.privacyStatus && changes.privacyStatus !== "private" && !changes.publishAt) statusChanges.publishAt = undefined;
+  const status = merge(STATUS_FIELDS, currentStatus, statusChanges);
+  if (changes.privacyStatus && changes.privacyStatus !== "private" && currentStatus.publishAt) {
+    delete status.out.publishAt;
+    status.changed.push({ field: "publishAt", before: currentStatus.publishAt, after: null });
+  }
+  const changed = [...snippet.changed, ...status.changed];
+  if (snippet.out.title === undefined || snippet.out.categoryId === undefined) throw new Error("YouTube needs a title and a category to update a video.");
   if (!changed.length) return { video_id: videoId, status: "unchanged" as const, changes: [] };
   if (dryRun) return { video_id: videoId, status: "dry_run" as const, changes: changed };
-  await yt.write("PUT", "/videos", { part: "snippet" }, { id: videoId, snippet });
+  const parts = [snippet.changed.length ? "snippet" : "", status.changed.length ? "status" : ""].filter(Boolean);
+  const body: Record<string, unknown> = { id: videoId };
+  if (snippet.changed.length) body.snippet = snippet.out;
+  if (status.changed.length) body.status = status.out;
+  await yt.write("PUT", "/videos", { part: parts.join(",") }, body);
   return { video_id: videoId, status: "updated" as const, changes: changed };
 }
 

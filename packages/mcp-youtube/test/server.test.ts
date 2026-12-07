@@ -26,6 +26,11 @@ const VIDEOS: Record<string, unknown> = {
     statistics: { viewCount: "900", likeCount: "40", commentCount: "5" },
     status: { privacyStatus: "public" },
   },
+  vidPriv: {
+    id: "vidPriv",
+    snippet: { title: "Private", categoryId: "22" },
+    status: { privacyStatus: "private", embeddable: true, license: "youtube", selfDeclaredMadeForKids: false, containsSyntheticMedia: false },
+  },
   vidShort: {
     id: "vidShort",
     snippet: { title: "Short", publishedAt: "2026-10-05T00:00:00Z" },
@@ -469,6 +474,29 @@ auto ${url.searchParams.get("tfmt")}
 
     const same = await call("video_update", { profile: "my-channel", video_id: "vidLong", category_id: "22" });
     expect(same.data.status).toBe("unchanged");
+  });
+
+  it("schedules a private video and sends back every status field", async () => {
+    await connect();
+    await authorize("my-channel", "edit");
+    const res = await call("video_update", { profile: "my-channel", video_id: "vidPriv", publish_at: "2099-12-13T09:00:00-03:00", category_id: "27" });
+    expect(res.isError).toBe(false);
+    expect(res.data.changes).toContainEqual({ field: "publishAt", before: null, after: "2099-12-13T12:00:00Z" });
+    expect(writes[0]!.query.get("part")).toBe("snippet,status");
+    const sent = JSON.parse(writes[0]!.body);
+    expect(sent.status).toEqual({
+      privacyStatus: "private",
+      publishAt: "2099-12-13T12:00:00Z",
+      embeddable: true,
+      license: "youtube",
+      selfDeclaredMadeForKids: false,
+      containsSyntheticMedia: false,
+    });
+
+    const past = await call("video_update", { profile: "my-channel", video_id: "vidPriv", publish_at: "2020-01-01T00:00:00Z" });
+    expect(past.data.error).toContain("future");
+    const publicOne = await call("video_update", { profile: "my-channel", video_id: "vidLong", publish_at: "2099-01-01T00:00:00Z" });
+    expect(publicOne.data.error).toContain("already public");
   });
 
   it("uploads a caption file, refuses a duplicate and replaces it on request", async () => {
