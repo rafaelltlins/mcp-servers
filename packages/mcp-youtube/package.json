@@ -6,7 +6,8 @@
   "license": "MIT",
   "type": "module",
   "bin": {
-    "mcp-youtube": "dist/index.js"
+    "mcp-youtube": "dist/index.js",
+    "mcp-youtube-call": "dist/cli.js"
   },
   "files": [
     "dist",

@@ -93,6 +93,22 @@ Toda ferramenta de edição aceita `dry_run: true`, que mostra o que mudaria sem
 
 Todas são gratuitas; só usam a cota diária da API do seu projeto (10.000 unidades na Data API). Enviar uma legenda custa 400 unidades; as outras mudanças, 50.
 
+## Chamar uma ferramenta de um script
+
+`mcp-youtube-call` roda uma ferramenta sem cliente MCP, para scripts e programas de automação no mesmo computador:
+
+```bash
+mcp-youtube-call --list
+mcp-youtube-call video_details '{"profile": "meu-canal", "video_ids": ["abc123"]}'
+mcp-youtube-call video_update @args.json
+```
+
+Imprime o JSON da ferramenta e sai com 1 quando ela acusa erro. Usa os perfis já autorizados (a autorização é feita uma
+vez por um cliente MCP: `auth_start` espera o navegador). As credenciais vêm do ambiente ou, se faltarem lá, de
+`credentials.env` na pasta dos perfis (`%APPDATA%\mcp-youtube` no Windows, `~/.config/mcp-youtube` nos outros), um
+`CHAVE=valor` por linha: `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET` e, se quiser, `YOUTUBE_API_KEY`. Guarde esse
+arquivo só para você: quem o lê, junto com os perfis, age no canal.
+
 ## Bom saber
 
 - **Atraso dos dados:** o Analytics costuma chegar com 2 a 3 dias de atraso. Um vídeo publicado ontem ainda não tem analytics.

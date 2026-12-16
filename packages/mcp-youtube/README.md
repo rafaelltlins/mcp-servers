@@ -93,6 +93,22 @@ Every edit tool takes `dry_run: true` to show what would change without sending 
 
 All tools are free; they only use your project's daily API quota (10,000 units for the Data API). A caption upload costs 400 units, other changes 50.
 
+## Calling a tool from a script
+
+`mcp-youtube-call` runs one tool without an MCP client, for scripts and automation tools on the same computer:
+
+```bash
+mcp-youtube-call --list
+mcp-youtube-call video_details '{"profile": "my-channel", "video_ids": ["abc123"]}'
+mcp-youtube-call video_update @args.json
+```
+
+It prints the tool's JSON and exits with 1 when the tool reports an error. It uses the profiles already authorized (sign in
+once through an MCP client: `auth_start` waits for the browser). Credentials come from the environment or, when missing
+there, from `credentials.env` in the profiles folder (`%APPDATA%\mcp-youtube` on Windows, `~/.config/mcp-youtube`
+elsewhere), one `KEY=value` per line: `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET` and, optionally, `YOUTUBE_API_KEY`.
+Keep that file private: anyone who reads it and the profiles can act on the channel.
+
 ## Good to know
 
 - **Data lag:** Analytics data usually arrives 2 to 3 days late. A video published yesterday has no analytics yet.
