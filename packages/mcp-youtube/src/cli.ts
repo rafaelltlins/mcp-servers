@@ -17,6 +17,7 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
+import { openUrl } from "./browser.js";
 import { parseEnvFile } from "./envfile.js";
 import { defaultHome } from "./profiles.js";
 import { createServer } from "./server.js";
@@ -39,6 +40,19 @@ function readArgs(arg: string | undefined): Record<string, unknown> {
   return parsed as Record<string, unknown>;
 }
 
+function textOf(result: Record<string, unknown>): string {
+  const content = (result.content ?? []) as Array<{ type: string; text?: string }>;
+  return content.filter((p) => p.type === "text" && p.text !== undefined).map((p) => p.text).join("\n");
+}
+
+function isPending(text: string): boolean {
+  try {
+    return (JSON.parse(text) as { status?: string }).status === "pending";
+  } catch {
+    return false;
+  }
+}
+
 async function main(argv: string[]): Promise<number> {
   const [tool, arg] = argv;
   if (!tool || tool === "--help" || tool === "-h") {
@@ -52,7 +66,11 @@ async function main(argv: string[]): Promise<number> {
     clientId: creds.YOUTUBE_CLIENT_ID,
     clientSecret: creds.YOUTUBE_CLIENT_SECRET,
     apiKey: creds.YOUTUBE_API_KEY,
-    openUrl: () => undefined,
+    // Only a sign-in opens the browser; the link also goes to stderr in case no tab opens.
+    openUrl: (url: string) => {
+      console.error(`Sign-in page: ${url}`);
+      openUrl(url);
+    },
   });
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   await server.connect(serverSide);
@@ -64,9 +82,26 @@ async function main(argv: string[]): Promise<number> {
       for (const t of tools) console.log(t.name);
       return 0;
     }
-    const result = await client.callTool({ name: tool, arguments: readArgs(arg) });
-    const content = (result.content ?? []) as Array<{ type: string; text?: string }>;
-    for (const part of content) if (part.type === "text" && part.text !== undefined) console.log(part.text);
+    const args = readArgs(arg);
+    const result = await client.callTool({ name: tool, arguments: args });
+    const text = textOf(result);
+    if (tool === "auth_start" && !result.isError && isPending(text)) {
+      // The sign-in listens on this process: keep it alive until the browser finishes (the window lasts 10 minutes).
+      console.error("Waiting for the sign-in in the browser (up to 10 minutes)...");
+      const until = Date.now() + 10 * 60 * 1000;
+      while (Date.now() < until) {
+        await new Promise((r) => setTimeout(r, 3000));
+        const status = await client.callTool({ name: "auth_status", arguments: { profile: args.profile } });
+        const parsed = JSON.parse(textOf(status)) as { profiles?: unknown[]; pending?: unknown[] };
+        if (!parsed.pending?.length) {
+          console.log(textOf(status));
+          return parsed.profiles?.length ? 0 : 1;
+        }
+      }
+      console.error("The sign-in window expired. Run auth_start again.");
+      return 1;
+    }
+    console.log(text);
     return result.isError ? 1 : 0;
   } finally {
     await client.close();
